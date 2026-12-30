@@ -1,6 +1,6 @@
 # Weapon Workbench
 
-SPT 5.0 枪械预设网页改枪台。版本 `0.0.1-beta`，作者 MiTarkov。
+SPT 5.0 枪械预设网页改枪台。版本 `0.0.2-preview`，作者 MiTarkov。
 
 在浏览器里按武器分类生成合法枪械预设，命名后直接写入 SPT 存档的 `userbuilds.weaponBuilds`，不需要手动导入改枪码。WeaponBuildMaster 改枪码仍可导出，作为备用分享方式。
 
@@ -13,7 +13,8 @@ SPT 5.0 枪械预设网页改枪台。版本 `0.0.1-beta`，作者 MiTarkov。
 - 所有武器以**裸枪**为基准：不加载原厂预设作为起点；页面保留“恢复裸枪”和“套用原厂”两个按钮，原厂预设只作参考。
 - 所有配件（含必装槽）都可“卸下”；缺少必需件时提示并禁止保存。
 - 按类别推荐枪械：五要素（人机、MOA、后坐、重量、膛口初速）+ 射速；射速只对全自动/连发武器计分，手枪、霰弹枪、栓动步枪不计射速。
-- 属性为理论基准值：不含角色技能、专精与护甲修正；游戏内控枪技能与武器分类等级会使后坐力更低、人机更高。
+- 属性口径（0.0.2-preview）：目录在首次请求时构建，晚于所有 Mod 的 `OnLoad`，因此会包含 BetterAttachments 等 Mod 对配件的数值修改；人机计入 SkillsExtended 熟练度修正；熟练度后坐修正默认关闭，可在技能面板开启；原版武器技能只做“实战预估”，不计入主数值。
+- 折叠枪托：主数值按展开计算，折叠后的后坐以参考小字显示（枪托后坐不计、人机照计）。
 - 只读保护：首次启动时已存在的预设默认只读；`TRG M10` 为已确认可编辑；本工具新建的预设自动可编辑；`AKS74U P1` 保持只读。
 - 写入前自动备份 `weaponBuilds`；按存档加锁；保存失败回滚；战局内禁止写入。
 - 存档预设列表支持加载、只读模板另存、改名、删除、复制改枪码。
@@ -79,8 +80,11 @@ SPT 首页的 Mod 链接区也会出现入口卡片。服务端使用自签名�
 ## 接口
 
 - `GET  /weapon-workbench/api/bootstrap`
-- `GET  /weapon-workbench/api/weapons`
-- `GET  /weapon-workbench/api/weapon/{tpl}`
+- `GET  /weapon-workbench/api/weapons?profileId=`
+- `GET  /weapon-workbench/api/weapon/{tpl}?profileId=`
+- `GET  /weapon-workbench/api/catalog/version`
+- `POST /weapon-workbench/api/catalog/reload`
+- `GET  /weapon-workbench/api/self-test?profileId=`
 - `POST /weapon-workbench/api/evaluate`
 - `POST /weapon-workbench/api/generate`
 - `GET  /weapon-workbench/api/builds?profileId=`
@@ -93,11 +97,15 @@ SPT 首页的 Mod 链接区也会出现入口卡片。服务端使用自签名�
 ## 注意
 
 - 保存后需要回游戏重开改枪界面或重新登录，客户端才会刷新预设列表。
-- 属性口径（0.0.1-beta）：
-  - 重量 = Σ(枪 + 配件) 重量；人机 = Σ 人机（0–100 截断）；后坐 = 裸枪后坐 × (1 + Σ配件后坐修正/100)。
+- 属性口径（0.0.2-preview）：
+  - 数据源：所有 Mod `OnLoad` 完成后的 `TemplateTable`（首次请求懒加载构建，可用 `/api/catalog/reload` 重建）。
+  - 重量 = Σ(枪 + 配件) 重量；人机 = min(100, 基础人机 × (1 + 熟练度人机%/级 × 等级) + Σ配件人机)。
+  - 后坐 = 基础后坐 × (1 + Σ配件后坐修正/100) × (1 − 熟练度后坐%/级 × 等级)（后坐熟练度默认不计，开启开关后生效）。
+  - 折叠参考：根 `upd.Foldable.Folded=true` 时忽略 `mod_stock` 后坐修正、保留人机；主数值仍按展开计算。
   - MOA = COI × 34.3775 × (1 − Σ精度修正/100)；已装枪管时用枪管 COI 替代枪身 COI；COI 为 0 时显示 0.00。
   - 膛口初速 = 默认弹药 InitialSpeed × (1 + Σ初速修正/100)。
-  - 以上为理论值；游戏内控枪技能与武器分类等级会影响后坐、人机等数值。
-- 9 组 Gunsmith 游戏读数校准数据在 `tests/gunsmith-calibration.json`。
+  - 原版武器技能（每级 -10% 后坐 / +0.2% 人机）只在“实战预估”里显示，不进入主数值。
+- 熟练度配置来自 `user/mods/SkillsExtended/Resources/Configs/SkillsConfig.json` 的 `NatoWeapons` / `EasternWeapons`；缺失时自动停用修正。
+- 9 组 Gunsmith 与 PL-15 Balanced 校准数据在 `tests/gunsmith-calibration.json`；`/api/self-test` 返回实时偏差表（容差：人机 ±0.5、后坐 ±2）。
 - 自动生成会跳过属性明显异常的 Mod 配件（负重量、极端属性、异常高性价比）；手动配件列表仍可看到它们。
 - 当前版本不处理装备预设、弹匣预设、跳蚤购买、云端 AI 或分类权重可视化设置。
