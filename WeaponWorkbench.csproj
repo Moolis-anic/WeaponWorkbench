@@ -1,0 +1,62 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AssemblyName>WeaponWorkbench</AssemblyName>
+    <RootNamespace>WeaponWorkbench</RootNamespace>
+    <Version>0.0.1-beta</Version>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <StaticWebAssetsEnabled>false</StaticWebAssetsEnabled>
+    <GameDir>F:\Games\EscapeFromTarkov</GameDir>
+    <SptDir>$(GameDir)\SPT_Runtime</SptDir>
+    <ServerDir>$(SptDir)\user\mods\WeaponWorkbench</ServerDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="SPTarkov.Server.Core">
+      <HintPath>$(SptDir)\SPTarkov.Server.Core.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SPTarkov.Common">
+      <HintPath>$(SptDir)\SPTarkov.Common.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SPTarkov.DI">
+      <HintPath>$(SptDir)\SPTarkov.DI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SPTarkov.Reflection">
+      <HintPath>$(SptDir)\SPTarkov.Reflection.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SPTarkov.Server.Web">
+      <HintPath>$(SptDir)\SPTarkov.Server.Web.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="SemanticVersioning">
+      <HintPath>$(SptDir)\SemanticVersioning.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <!-- Deploy to the live SPT mod folder. Set -p:DeployLive=false to only build. -->
+  <Target Name="DeployToGame" AfterTargets="Build">
+    <ItemGroup>
+      <WebAssets Include="$(MSBuildProjectDirectory)\wwwroot\**\*" />
+    </ItemGroup>
+    <MakeDir Directories="$(ServerDir);$(ServerDir)\wwwroot" Condition="'$(DeployLive)' != 'false'" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(ServerDir)" SkipUnchangedFiles="true" Condition="'$(DeployLive)' != 'false'" />
+    <Copy SourceFiles="@(WebAssets)" DestinationFiles="@(WebAssets->'$(ServerDir)\wwwroot\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" Condition="'$(DeployLive)' != 'false'" />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\README.md" DestinationFolder="$(ServerDir)" SkipUnchangedFiles="true" Condition="'$(DeployLive)' != 'false' AND Exists('$(MSBuildProjectDirectory)\README.md')" />
+  </Target>
+
+</Project>

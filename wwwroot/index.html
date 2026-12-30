@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Weapon Workbench · 塔科夫改枪台</title>
+  <link rel="stylesheet" href="/weapon-workbench/style.css" />
+</head>
+<body>
+  <svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-crosshair" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/><circle cx="12" cy="12" r="1.6"/></symbol>
+    <symbol id="i-rifle" viewBox="0 0 24 24"><path d="M2 11h12l2-2h5v2h-3l-2 2h-3l-1 4h-3l1-4H6l-2 3H2z"/><path d="M9 11V9"/></symbol>
+    <symbol id="i-carbine" viewBox="0 0 24 24"><path d="M3 11h10l2-2h4v2h-2l-2 2h-3l-1 4H8l1-4H6l-2 3H3z"/></symbol>
+    <symbol id="i-smg" viewBox="0 0 24 24"><path d="M4 10h10l2-2h3v2h-2l-1 2h-3l-1 5H9l1-5H7l-2 3H4z"/><path d="M12 14v4"/></symbol>
+    <symbol id="i-pistol" viewBox="0 0 24 24"><path d="M5 8h13v4h-4l-1 7H8l1-7H5z"/><path d="M9 12h6"/></symbol>
+    <symbol id="i-shotgun" viewBox="0 0 24 24"><path d="M2 10h18v2H2zM4 12v4M9 12v3M14 12v4"/><path d="M20 9v4"/></symbol>
+    <symbol id="i-sniper" viewBox="0 0 24 24"><path d="M2 13h16l2-1h2v2h-2l-2 1h-4l-1 3h-3l1-3H6l-2 2H2z"/><circle cx="10" cy="7" r="3"/><path d="M10 10v2"/></symbol>
+    <symbol id="i-dmr" viewBox="0 0 24 24"><path d="M2 12h14l2-1h3v2h-2l-2 2h-4l-1 3H9l1-3H6l-2 2H2z"/><circle cx="9" cy="8" r="2.2"/></symbol>
+    <symbol id="i-lmg" viewBox="0 0 24 24"><path d="M2 11h14l2-2h4v2h-3l-2 2h-3l-1 4h-3l1-4H6l-2 3H2z"/><rect x="8" y="14" width="4" height="4" rx="1"/></symbol>
+    <symbol id="i-launcher" viewBox="0 0 24 24"><path d="M3 9h13v5H3z"/><circle cx="19" cy="11.5" r="2.5"/><path d="M7 14v4h3v-4"/></symbol>
+    <symbol id="i-special" viewBox="0 0 24 24"><path d="M12 3l2.6 5.6 6 .7-4.4 4.1 1.2 6-5.4-3-5.4 3 1.2-6L3.4 9.3l6-.7z"/></symbol>
+    <symbol id="i-ergo" viewBox="0 0 24 24"><path d="M4 15a8 8 0 1 1 16 0"/><path d="M12 15l4-4"/><circle cx="12" cy="15" r="1.4"/></symbol>
+    <symbol id="i-recoil" viewBox="0 0 24 24"><path d="M12 20V5M7 10l5-5 5 5"/><path d="M5 20h14"/></symbol>
+    <symbol id="i-moa" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></symbol>
+    <symbol id="i-weight" viewBox="0 0 24 24"><path d="M12 6v2M6 9h12l3 11H3z"/><circle cx="12" cy="4.5" r="1.6"/></symbol>
+    <symbol id="i-velocity" viewBox="0 0 24 24"><path d="M3 12h10M9 7l5 5-5 5M17 8h4M17 12h4M17 16h4"/></symbol>
+    <symbol id="i-rpm" viewBox="0 0 24 24"><path d="M3 12h4l2-6 4 12 2-6h6"/></symbol>
+    <symbol id="i-caliber" viewBox="0 0 24 24"><path d="M6 21V9l4-6 4 6v12z"/><path d="M6 14h8"/></symbol>
+    <symbol id="i-factory" viewBox="0 0 24 24"><path d="M14.5 6.5a4 4 0 0 0-5.2 5.2L4 17l3 3 5.3-5.3a4 4 0 0 0 5.2-5.2l-2.3 2.3-2-2z"/></symbol>
+    <symbol id="i-bare" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 3-6.2"/><path d="M4 4v4.5h4.5"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/></symbol>
+    <symbol id="i-remove" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-swap" viewBox="0 0 24 24"><path d="M4 8h13l-3.5-3.5M20 16H7l3.5 3.5"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13M10 11v6M14 11v6"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="11" height="11" rx="2"/><path d="M5 15V5h10"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-3-6.2"/><path d="M20 4v4.5h-4.5"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M16 16l4.5 4.5"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v1"/></symbol>
+    <symbol id="i-warn" viewBox="0 0 24 24"><path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.5"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/></symbol>
+    <symbol id="i-slot-barrel" viewBox="0 0 24 24"><path d="M3 10h16v4H3zM19 11h2v2h-2"/></symbol>
+    <symbol id="i-slot-muzzle" viewBox="0 0 24 24"><path d="M3 9h9l6 3-6 3H3z"/></symbol>
+    <symbol id="i-slot-mag" viewBox="0 0 24 24"><rect x="8" y="4" width="8" height="16" rx="1"/><path d="M8 9h8M8 13h8"/></symbol>
+    <symbol id="i-slot-optic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-slot-grip" viewBox="0 0 24 24"><path d="M7 4h8l-1 9 3 7H9l-2-7z"/></symbol>
+    <symbol id="i-slot-stock" viewBox="0 0 24 24"><path d="M3 8h12l6 4-6 4H3z"/></symbol>
+    <symbol id="i-slot-handguard" viewBox="0 0 24 24"><path d="M3 8h18v8H3z"/><path d="M8 8v8M13 8v8M18 8v8"/></symbol>
+    <symbol id="i-slot-tactical" viewBox="0 0 24 24"><path d="M3 10h8v4H3z"/><path d="M11 9l8-3M11 12h9M11 15l8 3"/></symbol>
+    <symbol id="i-slot-foregrip" viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M10 7v11M14 7v11M10 18h4"/></symbol>
+    <symbol id="i-slot-bipod" viewBox="0 0 24 24"><path d="M12 4v7M12 11l-6 9M12 11l6 9"/></symbol>
+    <symbol id="i-slot-receiver" viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="10" rx="1"/><path d="M8 7v10M16 7v10"/></symbol>
+    <symbol id="i-slot-gas" viewBox="0 0 24 24"><path d="M4 10h16v4H4z"/><path d="M9 10v4M15 10v4"/></symbol>
+    <symbol id="i-slot-mount" viewBox="0 0 24 24"><path d="M3 9h18v3H3zM6 12v3M10 12v3M14 12v3M18 12v3"/></symbol>
+    <symbol id="i-slot-charge" viewBox="0 0 24 24"><path d="M5 12h9l3-3v6l-3-3"/><path d="M14 12h6"/></symbol>
+    <symbol id="i-slot-sight" viewBox="0 0 24 24"><path d="M4 18L12 6l8 12z"/></symbol>
+    <symbol id="i-slot-other" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8"/></symbol>
+  </svg>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark"><svg class="ic"><use href="#i-crosshair"></use></svg></span>
+      <div>
+        <h1>WEAPON WORKBENCH</h1>
+        <p>SPT 5.0 · 裸枪基准 · 枪械预设生成与存档写入</p>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <label class="profile-pick">
+        <svg class="ic"><use href="#i-user"></use></svg>
+        <span>存档</span>
+        <select id="profileSelect"></select>
+      </label>
+      <span id="serverState" class="state-pill">连接中…</span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="panel weapons-panel">
+      <div class="panel-head">
+        <h2><svg class="ic"><use href="#i-rifle"></use></svg>选择武器</h2>
+        <span id="weaponCount" class="count"></span>
+      </div>
+      <div class="search-wrap">
+        <svg class="ic"><use href="#i-search"></use></svg>
+        <input id="weaponSearch" class="field" type="search" placeholder="搜索武器 / 口径 / 类别…" autocomplete="off" />
+      </div>
+      <div id="classChips" class="chips"></div>
+      <div class="sort-row">
+        <span>排序</span>
+        <select id="weaponSort" class="mini-select">
+          <option value="recommend">推荐优先</option>
+          <option value="name">名称 A-Z</option>
+        </select>
+      </div>
+      <div id="weaponList" class="weapon-list"></div>
+    </aside>
+
+    <section class="panel center-panel">
+      <div id="emptyState" class="empty-state">
+        <div class="empty-mark"><svg class="ic"><use href="#i-crosshair"></use></svg></div>
+        <h2>从左侧选择一把武器</h2>
+        <p>所有武器以裸枪为基准。生成器按类别权重安装配件；弹匣、瞄具、战术、前握把、两脚架默认空项，消音器独立开关。</p>
+      </div>
+
+      <div id="weaponView" class="hidden">
+        <div class="weapon-head">
+          <div class="weapon-title">
+            <div class="eyebrow" id="weaponClass"></div>
+            <h2 id="weaponName"></h2>
+            <div class="weapon-meta" id="weaponMeta"></div>
+          </div>
+          <div class="weapon-head-actions">
+            <button id="resetBareBtn" class="btn ghost" title="恢复到裸枪（移除全部配件）"><svg class="ic"><use href="#i-bare"></use></svg>恢复裸枪</button>
+            <button id="applyFactoryBtn" class="btn ghost" title="套用原厂预设作为起点"><svg class="ic"><use href="#i-factory"></use></svg>套用原厂</button>
+            <button id="generateBtn" class="btn primary"><svg class="ic"><use href="#i-play"></use></svg>生成方案</button>
+          </div>
+        </div>
+
+        <div id="statsGrid" class="stats-grid"></div>
+        <div class="stats-note">
+          <svg class="ic"><use href="#i-info"></use></svg>
+          <span>理论值：按裸枪 + 配件加性计算，不含角色技能、专精与护甲修正。游戏内控枪技能与武器分类等级会使后坐力、人机工效等数值产生偏差（技能越高，后坐力越低、人机越高）。</span>
+        </div>
+        <div id="statusLine" class="status-line"></div>
+
+        <div class="section-title">
+          <h3>生成约束</h3>
+          <span class="hint">消音器与可选件默认关闭；开启后必须安装并计入属性</span>
+        </div>
+        <div class="constraint-grid">
+          <label class="toggle-card strong">
+            <input type="checkbox" id="optSuppressor" />
+            <span class="toggle-ui"></span>
+            <span><b>消音器</b><small>开启后必须安装，关闭时不安装</small></span>
+          </label>
+          <label class="toggle-card">
+            <input type="checkbox" id="optMagazine" />
+            <span class="toggle-ui"></span>
+            <span><b>弹匣</b><small>可选件</small></span>
+          </label>
+          <label class="toggle-card">
+            <input type="checkbox" id="optOptic" />
+            <span class="toggle-ui"></span>
+            <span><b>光学瞄具</b><small>含镜座</small></span>
+          </label>
+          <label class="toggle-card">
+            <input type="checkbox" id="optTactical" />
+            <span class="toggle-ui"></span>
+            <span><b>激光 / 战术灯</b><small>可选件</small></span>
+          </label>
+          <label class="toggle-card">
+            <input type="checkbox" id="optForegrip" />
+            <span class="toggle-ui"></span>
+            <span><b>前握把</b><small>可选件</small></span>
+          </label>
+          <label class="toggle-card">
+            <input type="checkbox" id="optBipod" />
+            <span class="toggle-ui"></span>
+            <span><b>两脚架</b><small>可选件</small></span>
+          </label>
+          <label class="weight-card">
+            <span><b>重量上限</b><small>kg，留空 = 不限制</small></span>
+            <input id="maxWeight" class="field small" type="number" min="0" step="0.05" placeholder="不限" />
+          </label>
+        </div>
+
+        <div class="section-title">
+          <h3>槽位与配件</h3>
+          <span class="hint">每个已装配件都可以更换或卸下；手动修改实时重算</span>
+        </div>
+        <div id="slotTree" class="slot-tree"></div>
+      </div>
+    </section>
+
+    <aside class="panel right-panel">
+      <div class="tabs">
+        <button class="tab active" data-tab="plans"><svg class="ic"><use href="#i-save"></use></svg>方案 / 保存</button>
+        <button class="tab" data-tab="parts"><svg class="ic"><use href="#i-swap"></use></svg>选择配件</button>
+        <button class="tab" data-tab="builds"><svg class="ic"><use href="#i-lock"></use></svg>存档预设</button>
+      </div>
+
+      <div id="tab-plans" class="tab-body">
+        <div id="planEmpty" class="side-empty">选择武器并点击“生成方案”。生成结果会显示在这里，可逐个套用、微调并命名保存。</div>
+        <div id="proposalList" class="proposal-list"></div>
+        <div id="saveBox" class="save-box hidden">
+          <div class="save-head">
+            <h3><svg class="ic"><use href="#i-save"></use></svg>保存预设</h3>
+            <span id="saveModeBadge" class="badge"></span>
+          </div>
+          <label class="name-field">
+            <span>预设名称</span>
+            <input id="buildName" class="field" type="text" maxlength="40" placeholder="M4A1 - Balanced" autocomplete="off" />
+          </label>
+          <div id="nameHint" class="name-hint">仅允许英文字母、数字、空格和 -，最长 40 字符。</div>
+          <div class="save-actions">
+            <button id="saveCreateBtn" class="btn primary"><svg class="ic"><use href="#i-save"></use></svg>保存为新预设</button>
+            <button id="saveOverwriteBtn" class="btn ghost hidden"><svg class="ic"><use href="#i-refresh"></use></svg>覆盖当前预设</button>
+          </div>
+          <div id="saveNotice" class="save-notice"></div>
+        </div>
+      </div>
+
+      <div id="tab-parts" class="tab-body hidden">
+        <div id="partEmpty" class="side-empty">在中间槽位列表点击某个槽位的“安装 / 更换”，这里会列出兼容配件。</div>
+        <div id="partPicker" class="hidden">
+          <div class="picker-head">
+            <div>
+              <div class="eyebrow" id="pickerParent"></div>
+              <h3 id="pickerSlot"></h3>
+            </div>
+            <button id="pickerClearBtn" class="btn tiny ghost"><svg class="ic"><use href="#i-remove"></use></svg>卸下</button>
+          </div>
+          <div class="search-wrap">
+            <svg class="ic"><use href="#i-search"></use></svg>
+            <input id="partSearch" class="field" type="search" placeholder="搜索兼容配件…" autocomplete="off" />
+          </div>
+          <div id="partList" class="part-list"></div>
+        </div>
+      </div>
+
+      <div id="tab-builds" class="tab-body hidden">
+        <div class="builds-toolbar">
+          <div>
+            <h3><svg class="ic"><use href="#i-lock"></use></svg>存档内预设</h3>
+            <small id="buildsSummary"></small>
+          </div>
+          <button id="refreshBuildsBtn" class="btn tiny ghost"><svg class="ic"><use href="#i-refresh"></use></svg>刷新</button>
+        </div>
+        <div class="legend">
+          <span><i class="dot user"></i>用户 / 本工具创建</span>
+          <span><i class="dot spt"></i>SPT 内置 · 只读</span>
+          <span><i class="dot locked"></i>未确认归属 · 只读</span>
+        </div>
+        <div id="buildList" class="build-list"></div>
+      </div>
+    </aside>
+  </main>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="modalTitle">改枪码</h3>
+        <button id="modalClose" class="btn tiny ghost">关闭</button>
+      </div>
+      <p id="modalDesc" class="modal-desc"></p>
+      <textarea id="modalText" class="modal-text" readonly></textarea>
+      <div class="modal-actions">
+        <button id="modalCopy" class="btn primary"><svg class="ic"><use href="#i-copy"></use></svg>复制到剪贴板</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/weapon-workbench/app.js"></script>
+</body>
+</html>
