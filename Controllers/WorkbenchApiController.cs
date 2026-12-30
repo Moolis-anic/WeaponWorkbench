@@ -47,6 +47,20 @@ namespace WeaponWorkbench.Controllers
             return StatusCode(503, new { error = "WeaponWorkbench 目录尚未加载：" + (WorkbenchStore.CatalogError ?? "请查看服务器日志") });
         }
 
+        private static object SkillSummary(ProfileSkills s, bool applyProfRecoil)
+        {
+            return new
+            {
+                profileLoaded = s.ProfileLoaded,
+                configLoaded = s.ConfigLoaded,
+                profKey = s.ProfKey, profLabel = s.ProfLabel, profSkillId = s.ProfSkillId, profLevel = s.ProfLevel,
+                profErgoPct = s.ProfErgoPerLevel, profRecoilPct = s.ProfRecoilPerLevel,
+                weaponSkillId = s.WeaponSkillId, weaponSkillLevel = s.WeaponSkillLevel,
+                combatRecoilPct = s.CombatRecoilPct, combatErgoPct = s.CombatErgoPct,
+                applyProfRecoil
+            };
+        }
+
         [HttpGet("bootstrap")]
         public IActionResult Bootstrap()
         {
@@ -74,33 +88,36 @@ namespace WeaponWorkbench.Controllers
         }
 
         [HttpGet("weapons")]
-        public IActionResult Weapons()
+        public IActionResult Weapons([FromQuery] string profileId = "")
         {
             var denied = Guard(false); if (denied != null) return denied;
             var missing = EnsureCatalog(); if (missing != null) return missing;
             var cat = WorkbenchStore.Catalog;
+            var ctx = SkillService.Context(_saveServer, profileId);
             var list = new List<object>();
             foreach (var tpl in cat.Weapons)
             {
                 var item = cat.Items[tpl];
                 var policy = ClassPolicies.For(item.ClassKey);
                 var baseline = cat.Baseline.TryGetValue(tpl, out var b) ? b : new BuildNode(tpl);
-                var stats = BuildLogic.Stats(cat, baseline);
+                var skills = ctx.For(tpl, item.ClassKey);
+                var stats = BuildLogic.Stats(cat, baseline, skills, false);
                 list.Add(new
                 {
                     tpl = item.Tpl, name = item.Name, shortName = item.ShortName, classKey = item.ClassKey,
                     classLabel = policy.Label, caliber = item.Caliber.Replace("Caliber", ""), rpm = item.Rpm,
                     fireModes = item.FireModes, rpmApplies = ClassPolicies.RpmApplies(item.ClassKey, item.FireModes),
-                    stats, recommendScore = cat.RecommendScore.TryGetValue(tpl, out var s) ? s : (double?)null,
+                    stats, profKey = skills.ProfKey, profLabel = skills.ProfLabel, profLevel = skills.ProfLevel,
+                    recommendScore = cat.RecommendScore.TryGetValue(tpl, out var s) ? s : (double?)null,
                     recommendRank = cat.RecommendRank.TryGetValue(tpl, out var r) ? r : (int?)null,
                     auto = policy.AutoGenerate, hasFactory = cat.Factory.TryGetValue(tpl, out var f) && f.Mods.Count > 0
                 });
             }
-            return Ok(new { weapons = list });
+            return Ok(new { weapons = list, profileId });
         }
 
         [HttpGet("weapon/{tpl}")]
-        public IActionResult Weapon(string tpl)
+        public IActionResult Weapon(string tpl, [FromQuery] string profileId = "")
         {
             var denied = Guard(false); if (denied != null) return denied;
             var missing = EnsureCatalog(); if (missing != null) return missing;
@@ -109,6 +126,8 @@ namespace WeaponWorkbench.Controllers
             var policy = ClassPolicies.For(weapon.ClassKey);
             var baseline = cat.Baseline.TryGetValue(tpl, out var b) ? b : new BuildNode(tpl);
             var factory = cat.Factory.TryGetValue(tpl, out var f) ? f : new BuildNode(tpl);
+            var ctx = SkillService.Context(_saveServer, profileId);
+            var skills = ctx.For(tpl, weapon.ClassKey);
 
             // Only ship the reachable compatibility closure for this weapon.
             var reachable = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -141,12 +160,13 @@ namespace WeaponWorkbench.Controllers
             }
             return Ok(new
             {
-                weapon = new { tpl = weapon.Tpl, name = weapon.Name, shortName = weapon.ShortName, enShortName = weapon.EnShortName, classKey = weapon.ClassKey, classLabel = policy.Label, caliber = weapon.Caliber.Replace("Caliber", ""), rpm = weapon.Rpm, fireModes = weapon.FireModes, rpmApplies = ClassPolicies.RpmApplies(weapon.ClassKey, weapon.FireModes), defaultAmmo = weapon.DefaultAmmo },
+                weapon = new { tpl = weapon.Tpl, name = weapon.Name, shortName = weapon.ShortName, enShortName = weapon.EnShortName, classKey = weapon.ClassKey, classLabel = policy.Label, caliber = weapon.Caliber.Replace("Caliber", ""), rpm = weapon.Rpm, fireModes = weapon.FireModes, rpmApplies = ClassPolicies.RpmApplies(weapon.ClassKey, weapon.FireModes), defaultAmmo = weapon.DefaultAmmo, factoryFoldable = weapon.FactoryFoldable },
                 policy,
                 factory,
                 baseline,
-                baselineStats = BuildLogic.Stats(cat, baseline),
-                factoryStats = BuildLogic.Stats(cat, factory),
+                baselineStats = BuildLogic.Stats(cat, baseline, skills, false),
+                factoryStats = BuildLogic.Stats(cat, factory, skills, false),
+                skills = SkillSummary(skills, false),
                 items
             });
         }
@@ -160,7 +180,10 @@ namespace WeaponWorkbench.Controllers
             var cat = WorkbenchStore.Catalog;
             if (!cat.Items.ContainsKey(req.WeaponTpl ?? "")) return BadRequest(new { error = "武器不存在" });
             var options = req.Options ?? new OptionsDto();
-            var stats = BuildLogic.Stats(cat, req.Tree);
+            var root = cat.Items[req.WeaponTpl];
+            var ctx = SkillService.Context(_saveServer, req.ProfileId);
+            var skills = ctx.For(req.WeaponTpl, root.ClassKey);
+            var stats = BuildLogic.Stats(cat, req.Tree, skills, req.ApplyProfRecoil);
             var v = BuildLogic.Validate(cat, req.Tree, req.WeaponTpl, options, false);
             bool silencer = BuildLogic.HasSilencer(cat, req.Tree);
             var optional = new Dictionary<string, bool>();
@@ -177,7 +200,8 @@ namespace WeaponWorkbench.Controllers
                 hasSilencer = silencer,
                 overweight = options.MaxWeight.HasValue && stats.Weight > options.MaxWeight.Value + 1e-9,
                 code,
-                optional
+                optional,
+                skills = SkillSummary(skills, req.ApplyProfRecoil)
             });
         }
 
@@ -217,7 +241,10 @@ namespace WeaponWorkbench.Controllers
             var options = req.Options ?? new OptionsDto();
             if (options.MaxWeight.HasValue && options.MaxWeight.Value <= 0) options.MaxWeight = null;
             var baseline = cat.Baseline.TryGetValue(req.WeaponTpl, out var b) ? b : new BuildNode(req.WeaponTpl);
-            var baseStats = BuildLogic.Stats(cat, baseline);
+            var baseStatsPlain = BuildLogic.Stats(cat, baseline);
+            var ctx = SkillService.Context(_saveServer, req.ProfileId);
+            var skills = ctx.For(req.WeaponTpl, weapon.ClassKey);
+            var baseStats = BuildLogic.Stats(cat, baseline, skills, req.ApplyProfRecoil);
 
             var variants = new[]
             {
@@ -234,7 +261,7 @@ namespace WeaponWorkbench.Controllers
                 ProposalDto p = null;
                 try
                 {
-                    p = new Optimizer(cat, req.WeaponTpl, options, baseStats, v.weights).Run(v.key, v.label, v.name);
+                    p = new Optimizer(cat, req.WeaponTpl, options, baseStatsPlain, v.weights).Run(v.key, v.label, v.name);
                     if (p != null && seen.Contains(BuildLogic.Key(p.Tree)))
                     {
                         // Variants often converge on the same dominant parts. Ban one non-structural part at a time
@@ -244,7 +271,7 @@ namespace WeaponWorkbench.Controllers
                         foreach (var ban in alt.Take(5))
                         {
                             var banned = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ban };
-                            var altP = new Optimizer(cat, req.WeaponTpl, options, baseStats, v.weights, 28, banned).Run(v.key, v.label, v.name);
+                            var altP = new Optimizer(cat, req.WeaponTpl, options, baseStatsPlain, v.weights, 28, banned).Run(v.key, v.label, v.name);
                             if (altP != null && seen.Add(BuildLogic.Key(altP.Tree))) { p = altP; break; }
                         }
                     }
@@ -253,6 +280,7 @@ namespace WeaponWorkbench.Controllers
                 if (p == null) continue;
                 var key = BuildLogic.Key(p.Tree);
                 if (!seen.Add(key)) continue;
+                p.Stats = BuildLogic.Stats(cat, p.Tree, skills, req.ApplyProfRecoil);
                 p.SuggestedName = WorkbenchService.SuggestName(req.WeaponTpl, p.VariantName, req.ProfileId, _saveServer);
                 proposals.Add(p);
             }
@@ -264,6 +292,7 @@ namespace WeaponWorkbench.Controllers
                 weaponTpl = req.WeaponTpl,
                 policy,
                 baseline = baseStats,
+                skills = SkillSummary(skills, req.ApplyProfRecoil),
                 proposals = proposals.Select(p => new
                 {
                     p.Key, p.Label, p.VariantName, p.Description, p.Tree, p.Stats, p.Parts, p.SuggestedName, p.Code, p.Score

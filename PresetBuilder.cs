@@ -75,7 +75,7 @@ namespace WeaponWorkbench
                     ["FireMode"] = new Dictionary<string, object> { ["FireMode"] = string.IsNullOrEmpty(item.FactoryFireMode) ? "single" : item.FactoryFireMode },
                     ["SpawnedInSession"] = true
                 };
-                if (item.FactoryFoldable) upd["Foldable"] = new Dictionary<string, object> { ["Folded"] = false };
+                if (item.FactoryFoldable) upd["Foldable"] = new Dictionary<string, object> { ["Folded"] = node.Folded };
                 return upd;
             }
             if (slotId != null && slotId.StartsWith("mod_scope", StringComparison.OrdinalIgnoreCase))

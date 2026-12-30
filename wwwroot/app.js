@@ -47,6 +47,8 @@
     name: '',
     nameTouched: false,
     picker: null,
+    applyProfRecoil: false,
+    skills: null,
     activeTab: 'plans',
     busy: false,
     evalSeq: 0,
@@ -217,12 +219,22 @@
     localStorage.setItem('ww.profile', S.profileId);
     S.editingId = null;
     S.loadedReadOnly = false;
+    await loadWeapons();
     await loadBuilds();
+    if (S.selectedTpl) {
+      const detail = await api('/weapon/' + encodeURIComponent(S.selectedTpl) + '?profileId=' + encodeURIComponent(S.profileId));
+      detail.itemMap = {};
+      for (const it of (detail.items || [])) detail.itemMap[it.tpl] = it;
+      S.detail = detail;
+      renderWeaponView();
+      await evaluateNow();
+    }
     toast('已切换存档');
   }
 
   async function loadWeapons() {
-    const data = await api('/weapons');
+    const q = S.profileId ? ('?profileId=' + encodeURIComponent(S.profileId)) : '';
+    const data = await api('/weapons' + q);
     S.weapons = data.weapons || [];
     renderChips();
     renderWeaponList();
@@ -292,7 +304,8 @@
     if (S.busy) return;
     try {
       S.busy = true;
-      const detail = await api('/weapon/' + encodeURIComponent(tpl));
+      const q = S.profileId ? ('?profileId=' + encodeURIComponent(S.profileId)) : '';
+      const detail = await api('/weapon/' + encodeURIComponent(tpl) + q);
       detail.itemMap = {};
       for (const it of (detail.items || [])) detail.itemMap[it.tpl] = it;
       S.selectedTpl = tpl;
@@ -307,6 +320,8 @@
       S.name = '';
       S.nameTouched = false;
       S.picker = null;
+      S.applyProfRecoil = false;
+      S.skills = detail.skills || null;
       renderWeaponList();
       renderWeaponView();
       syncOptionControls();
@@ -408,12 +423,56 @@
     const base = S.detail.baselineStats || {};
     const s = (S.evaluation && S.evaluation.stats) || base;
     $('statsGrid').innerHTML =
-      statCard('ergo', '人机工效', s.ergo, '', base.ergo, 'high', 1) +
+      statCard('ergo', '人机工效', s.ergo, '', base.ergo, 'high', 2) +
       statCard('recoil', '垂直后坐力', s.vertical, '', base.vertical, 'low', 0) +
       statCard('recoil', '水平后坐力', s.horizontal, '', base.horizontal, 'low', 0) +
       statCard('moa', '精准度 MOA', s.moa, '', base.moa, 'low', 2) +
       statCard('weight', '重量', s.weight, 'kg', base.weight, 'low', 3) +
       statCard('velocity', '膛口初速', s.velocity, 'm/s', base.velocity, 'high', 0);
+    renderSkillPanel();
+  }
+
+  const WEAPON_SKILL_LABEL = {
+    Pistol: '手枪', Revolver: '左轮手枪', SMG: '冲锋枪', Assault: '突击步枪', Shotgun: '霰弹枪',
+    Sniper: '栓动步枪', DMR: '精确射手步枪', LMG: '轻机枪', Launcher: '榴弹发射器', Melee: '近战'
+  };
+
+  function renderSkillPanel() {
+    const el = $('skillPanel');
+    if (!el) return;
+    const st = (S.evaluation && S.evaluation.stats) || (S.detail && S.detail.baselineStats) || null;
+    const sk = (S.evaluation && S.evaluation.skills) || S.skills || null;
+    if (!st || !sk) { el.innerHTML = ''; return; }
+    const rows = [];
+    const profText = sk.profKey
+      ? `${esc(sk.profLabel)}熟练度 Lv.${sk.profLevel} · 人机 +${num(st.profErgoBonus, 2)}（基础人机 × ${num(sk.profErgoPct, 1)}%/级）· 后坐参考 -${num(sk.profRecoilPct * sk.profLevel, 1)}%`
+      : (sk.configLoaded ? '该武器不属于北约/华约熟练度名单，无熟练度修正' : '未检测到 SkillsExtended 配置，熟练度修正停用');
+    const recoilRef = sk.profKey && sk.profLevel > 0
+      ? `<span class="skill-ref">若计入后坐修正：${num(st.profVertical, 0)}/${num(st.profHorizontal, 0)}</span>` : '';
+    rows.push(`<div class="skill-row">
+      <span class="skill-tag">熟练度</span>
+      <span class="skill-main">${profText}</span>
+      ${recoilRef}
+      <label class="skill-toggle" title="默认关闭；开启后主数值、方案对比和保存前校验都按含熟练度后坐修正计算">
+        <input type="checkbox" id="optProfRecoil" ${S.applyProfRecoil ? 'checked' : ''} ${(!sk.profKey || sk.profLevel <= 0) ? 'disabled' : ''} />
+        <span>应用熟练度后坐修正（主数值）</span>
+      </label>
+    </div>`);
+    if (sk.weaponSkillId) {
+      const label = WEAPON_SKILL_LABEL[sk.weaponSkillId] || sk.weaponSkillId;
+      rows.push(`<div class="skill-row">
+        <span class="skill-tag">原版技能</span>
+        <span class="skill-main">${esc(label)} Lv.${sk.weaponSkillLevel} · 仅实战生效，不计入主数值</span>
+        <details class="skill-details">
+          <summary>实战预估（每级 -10% 后坐 / +0.2% 人机）</summary>
+          <div class="skill-combat">后坐 ${num(st.combatVertical, 0)}/${num(st.combatHorizontal, 0)} · 人机 ${num(st.combatErgo, 2)}（-${num(sk.combatRecoilPct, 0)}% / +${num(sk.combatErgoPct, 1)}%）</div>
+        </details>
+      </div>`);
+    }
+    if (st.foldedAvailable) {
+      rows.push(`<div class="folded-note">${icon('info')}枪托折叠参考：后坐 ${num(st.foldedVertical, 0)}/${num(st.foldedHorizontal, 0)}（枪托后坐不计）；主数值按展开计算。</div>`);
+    }
+    el.innerHTML = rows.join('');
   }
 
   function renderStatus() {
@@ -449,7 +508,7 @@
     if (!S.selectedTpl || !S.tree) return;
     const seq = ++S.evalSeq;
     try {
-      const res = await api('/evaluate', { method: 'POST', body: JSON.stringify({ weaponTpl: S.selectedTpl, tree: S.tree, options: S.options }) });
+      const res = await api('/evaluate', { method: 'POST', body: JSON.stringify({ weaponTpl: S.selectedTpl, tree: S.tree, options: S.options, profileId: S.profileId, applyProfRecoil: S.applyProfRecoil }) });
       if (seq !== S.evalSeq) return;
       S.evaluation = res;
       renderStats();
@@ -595,7 +654,7 @@
     const old = btn.innerHTML;
     btn.innerHTML = icon('refresh') + '生成中…';
     try {
-      const res = await api('/generate', { method: 'POST', body: JSON.stringify({ weaponTpl: S.selectedTpl, options: S.options, profileId: S.profileId }) });
+      const res = await api('/generate', { method: 'POST', body: JSON.stringify({ weaponTpl: S.selectedTpl, options: S.options, profileId: S.profileId, applyProfRecoil: S.applyProfRecoil }) });
       S.proposals = res.proposals || [];
       S.selectedProposal = -1;
       renderProposals();
@@ -636,7 +695,7 @@
         <div class="proposal-head"><strong>${esc(p.label)}</strong><span class="variant">${esc(p.variantName)}</span></div>
         <div class="proposal-desc">${esc(p.description)}</div>
         <div class="proposal-stats">
-          <span class="pstat">人机 <b>${num(p.stats.ergo, 1)}</b></span>
+          <span class="pstat">人机 <b>${num(p.stats.ergo, 2)}</b></span>
           <span class="pstat">后坐 <b>${num(p.stats.vertical, 0)}/${num(p.stats.horizontal, 0)}</b></span>
           <span class="pstat">MOA <b>${num(p.stats.moa, 2)}</b></span>
           <span class="pstat">初速 <b>${num(p.stats.velocity, 0)}</b></span>
@@ -854,6 +913,12 @@
       const card = e.target.closest('[data-tpl]'); if (card) openWeapon(card.dataset.tpl);
     });
     $('slotTree').addEventListener('click', onSlotAction);
+    $('skillPanel').addEventListener('change', (e) => {
+      if (e.target && e.target.id === 'optProfRecoil') {
+        S.applyProfRecoil = !!e.target.checked;
+        evaluateNow();
+      }
+    });
     $('optSuppressor').addEventListener('change', () => readOptionControls(true));
     for (const [, id] of OPTIONAL_FIELDS) $(id).addEventListener('change', () => readOptionControls(true));
     $('maxWeight').addEventListener('input', () => {

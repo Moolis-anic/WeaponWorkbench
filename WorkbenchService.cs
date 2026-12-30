@@ -212,7 +212,9 @@ namespace WeaponWorkbench
                 }
                 return node;
             }
-            return Visit(rootRow, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+            var tree = Visit(rootRow, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+            if (tree != null && rootRow.Upd?.Foldable?.Folded == true) tree.Folded = true;
+            return tree;
         }
 
         public static async Task<SaveResultDto> SaveAsync(SaveBuildRequest req, BuildController controller, SaveServer saveServer,

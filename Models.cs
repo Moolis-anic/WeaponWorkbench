@@ -62,6 +62,7 @@ namespace WeaponWorkbench
     public sealed class BuildNode
     {
         public string Tpl { get; set; } = "";
+        public bool Folded { get; set; }
         public Dictionary<string, BuildNode> Mods { get; set; } = new Dictionary<string, BuildNode>(StringComparer.OrdinalIgnoreCase);
 
         public BuildNode() { }
@@ -69,7 +70,7 @@ namespace WeaponWorkbench
 
         public BuildNode Clone()
         {
-            var copy = new BuildNode(Tpl);
+            var copy = new BuildNode(Tpl) { Folded = Folded };
             foreach (var kv in Mods) copy.Mods[kv.Key] = kv.Value.Clone();
             return copy;
         }
@@ -84,6 +85,31 @@ namespace WeaponWorkbench
         public double Moa { get; set; }
         public double Rpm { get; set; }
         public double Velocity { get; set; }
+
+        // 0.0.2-preview: skill breakdown. Main stats use unfolded calculation (user decision);
+        // folded values are exposed as reference only.
+        public double BaseErgo { get; set; }
+        public double ProfErgoBonus { get; set; }
+        public double ProfErgoPct { get; set; }
+        public double ProfRecoilPct { get; set; }
+        public int ProfLevel { get; set; }
+        public string ProfKey { get; set; } = "";
+        public string ProfLabel { get; set; } = "";
+        public double RawVertical { get; set; }
+        public double RawHorizontal { get; set; }
+        public double ProfVertical { get; set; }
+        public double ProfHorizontal { get; set; }
+        public bool ApplyProfRecoil { get; set; }
+        public bool FoldedAvailable { get; set; }
+        public double FoldedVertical { get; set; }
+        public double FoldedHorizontal { get; set; }
+        public string WeaponSkillId { get; set; } = "";
+        public int WeaponSkillLevel { get; set; }
+        public double CombatRecoilPct { get; set; }
+        public double CombatErgoPct { get; set; }
+        public double CombatVertical { get; set; }
+        public double CombatHorizontal { get; set; }
+        public double CombatErgo { get; set; }
     }
 
     public sealed class OptionsDto
@@ -115,6 +141,8 @@ namespace WeaponWorkbench
         public string WeaponTpl { get; set; } = "";
         public BuildNode Tree { get; set; }
         public OptionsDto Options { get; set; } = new OptionsDto();
+        public string ProfileId { get; set; } = "";
+        public bool ApplyProfRecoil { get; set; }
     }
 
     public sealed class GenerateRequest
@@ -122,6 +150,7 @@ namespace WeaponWorkbench
         public string WeaponTpl { get; set; } = "";
         public OptionsDto Options { get; set; } = new OptionsDto();
         public string ProfileId { get; set; } = "";
+        public bool ApplyProfRecoil { get; set; }
     }
 
     public sealed class SaveBuildRequest

@@ -45,12 +45,12 @@ namespace WeaponWorkbench
         /// </summary>
         public const double MoaFactor = 34.3775;
 
-        public static StatsDto Stats(WorkbenchCatalog cat, BuildNode tree)
+        public static StatsDto Stats(WorkbenchCatalog cat, BuildNode tree, ProfileSkills skills = null, bool applyProfRecoil = false)
         {
             var result = new StatsDto();
             if (tree == null || !cat.Items.TryGetValue(tree.Tpl ?? "", out var root)) return result;
 
-            double weight = 0, ergo = 0, recoilMod = 0, accuracy = 0, velocityMod = root.Velocity;
+            double weight = 0, ergoSum = 0, recoilMod = 0, recoilModFolded = 0, accuracy = 0, velocityMod = root.Velocity;
             double barrelCoi = 0;
             bool hasBarrelCoi = false;
 
@@ -58,10 +58,12 @@ namespace WeaponWorkbench
             {
                 if (node == null || !cat.Items.TryGetValue(node.Tpl ?? "", out var item)) return;
                 weight += Math.Max(0, item.Weight);
-                ergo += item.Ergo;
+                ergoSum += item.Ergo;
                 if (depth > 0)
                 {
                     recoilMod += item.Recoil;
+                    bool isStock = !string.IsNullOrEmpty(slotName) && slotName.StartsWith("mod_stock", StringComparison.OrdinalIgnoreCase);
+                    if (!isStock) recoilModFolded += item.Recoil;
                     accuracy += item.Accuracy;
                     velocityMod += item.Velocity;
                     if (!string.IsNullOrEmpty(slotName) && slotName.StartsWith("mod_barrel", StringComparison.OrdinalIgnoreCase) && item.Coi > 0)
@@ -75,14 +77,68 @@ namespace WeaponWorkbench
             Visit(tree, 0, null);
 
             double coi = hasBarrelCoi ? barrelCoi : root.Coi;
-            double factor = 1.0 + recoilMod / 100.0;
+            double baseErgo = root.Ergo;
+            double profErgoBonus = skills != null ? baseErgo * (skills.ProfErgoPerLevel / 100.0) * skills.ProfLevel : 0.0;
+            double profFactor = skills != null ? Math.Max(0.0, 1.0 - (skills.ProfRecoilPerLevel / 100.0) * skills.ProfLevel) : 1.0;
+
+            double rawV = Math.Max(0, root.RecoilUp * (1.0 + recoilMod / 100.0));
+            double rawH = Math.Max(0, root.RecoilBack * (1.0 + recoilMod / 100.0));
+            double profV = Math.Max(0, rawV * profFactor);
+            double profH = Math.Max(0, rawH * profFactor);
+            double mainV = applyProfRecoil ? profV : rawV;
+            double mainH = applyProfRecoil ? profH : rawH;
+            double mainErgo = Math.Max(0, Math.Min(100, ergoSum + profErgoBonus));
+
             result.Weight = Math.Round(weight, 3);
-            result.Ergo = Math.Round(Math.Max(0, Math.Min(100, ergo)), 2);
-            result.Vertical = Math.Round(Math.Max(0, root.RecoilUp * factor), 2);
-            result.Horizontal = Math.Round(Math.Max(0, root.RecoilBack * factor), 2);
+            result.Ergo = Math.Round(mainErgo, 2);
+            result.Vertical = Math.Round(mainV, 2);
+            result.Horizontal = Math.Round(mainH, 2);
             result.Moa = Math.Round(Math.Max(0, coi * MoaFactor * (1.0 - accuracy / 100.0)), 2);
             result.Rpm = root.Rpm;
             result.Velocity = root.InitialSpeed > 0 ? Math.Round(Math.Max(0, root.InitialSpeed * (1.0 + velocityMod / 100.0)), 0) : 0;
+
+            result.BaseErgo = Math.Round(baseErgo, 2);
+            result.ProfErgoBonus = Math.Round(profErgoBonus, 2);
+            result.ProfErgoPct = skills != null ? skills.ProfErgoPerLevel : 0;
+            result.ProfRecoilPct = skills != null ? skills.ProfRecoilPerLevel : 0;
+            result.ProfLevel = skills != null ? skills.ProfLevel : 0;
+            result.ProfKey = skills != null ? (skills.ProfKey ?? "") : "";
+            result.ProfLabel = skills != null ? (skills.ProfLabel ?? "") : "";
+            result.RawVertical = Math.Round(rawV, 2);
+            result.RawHorizontal = Math.Round(rawH, 2);
+            result.ProfVertical = Math.Round(profV, 2);
+            result.ProfHorizontal = Math.Round(profH, 2);
+            result.ApplyProfRecoil = applyProfRecoil;
+
+            // Folded stock reference: main stats stay unfolded (user decision); folded numbers are reference only.
+            result.FoldedAvailable = tree.Folded && root.FactoryFoldable;
+            if (result.FoldedAvailable)
+            {
+                double foldedV = Math.Max(0, root.RecoilUp * (1.0 + recoilModFolded / 100.0));
+                double foldedH = Math.Max(0, root.RecoilBack * (1.0 + recoilModFolded / 100.0));
+                if (applyProfRecoil) { foldedV *= profFactor; foldedH *= profFactor; }
+                result.FoldedVertical = Math.Round(foldedV, 2);
+                result.FoldedHorizontal = Math.Round(foldedH, 2);
+            }
+
+            // Vanilla weapon skill: combat-time estimate only, never part of the main (modding screen) values.
+            if (skills != null)
+            {
+                result.WeaponSkillId = skills.WeaponSkillId ?? "";
+                result.WeaponSkillLevel = skills.WeaponSkillLevel;
+                result.CombatRecoilPct = skills.CombatRecoilPct;
+                result.CombatErgoPct = skills.CombatErgoPct;
+                double combatFactor = Math.Max(0.0, 1.0 - ProfileSkills.CombatRecoilPerLevel * skills.WeaponSkillLevel);
+                result.CombatVertical = Math.Round(mainV * combatFactor, 2);
+                result.CombatHorizontal = Math.Round(mainH * combatFactor, 2);
+                result.CombatErgo = Math.Round(Math.Min(100, Math.Max(0, mainErgo + baseErgo * ProfileSkills.CombatErgoPerLevel * skills.WeaponSkillLevel)), 2);
+            }
+            else
+            {
+                result.CombatVertical = result.Vertical;
+                result.CombatHorizontal = result.Horizontal;
+                result.CombatErgo = result.Ergo;
+            }
             return result;
         }
 
@@ -166,6 +222,7 @@ namespace WeaponWorkbench
         {
             if (node == null) return "";
             var sb = new StringBuilder();
+            if (node.Folded) sb.Append("F|");
             AppendKey(node, sb);
             return sb.ToString();
         }
