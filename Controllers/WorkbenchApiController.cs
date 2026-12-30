@@ -78,7 +78,7 @@ namespace WeaponWorkbench.Controllers
             }).ToList();
             return Ok(new
             {
-                version = "0.0.1-beta",
+                version = "0.0.2-preview",
                 maxNameLength = WorkbenchStore.MaxNameLength,
                 profiles,
                 classes,

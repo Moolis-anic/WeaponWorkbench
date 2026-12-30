@@ -15,7 +15,7 @@ namespace WeaponWorkbench
         public string Name { get; init; } = "Weapon Workbench";
         public string Author { get; init; } = "MiTarkov";
         public List<string> Contributors { get; init; } = new List<string>();
-        public Version Version { get; init; } = new Version("0.0.1-beta", false);
+        public Version Version { get; init; } = new Version("0.0.2-preview", false);
         public Range SptVersion { get; init; } = new Range("~5.0.0", false);
         public bool HasPrepatcher { get; init; } = false;
         public List<string> Incompatibilities { get; init; } = new List<string>();
