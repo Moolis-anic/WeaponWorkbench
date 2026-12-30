@@ -13,8 +13,10 @@ using SPTarkov.Server.Core.Utils;
 namespace WeaponWorkbench
 {
     /// <summary>
-    /// Builds the catalog once after SPT and all mod loaders have populated the template tables.
-    /// Priority is intentionally very high so custom-item mods are already merged.
+    /// 0.0.2-preview: do not build the catalog inside OnLoadAsync. Other mods (BetterAttachments etc.)
+    /// patch TemplateTable in their own OnLoadAsync, and load order between mods is not guaranteed.
+    /// The catalog is built lazily on the first API request (or via /api/catalog/reload), after every
+    /// mod's OnLoad has finished.
     /// </summary>
     [Injectable(InjectionType.Transient, 400000)]
     public sealed class WorkbenchLoader : IOnLoad
@@ -42,16 +44,12 @@ namespace WeaponWorkbench
             try
             {
                 var folder = _modHelper.GetAbsolutePathToModFolder(Assembly.GetExecutingAssembly());
-                var catalog = CatalogBuilder.Build(_templates, _locales, _globals, _jsonUtil, msg => _log.Warning("[WeaponWorkbench] " + msg));
-                WorkbenchStore.Initialize(folder, catalog, _jsonUtil,
+                WorkbenchStore.Initialize(folder, _jsonUtil,
                     msg => _log.Info("[WeaponWorkbench] " + msg),
                     msg => _log.Warning("[WeaponWorkbench] " + msg),
                     msg => _log.Error("[WeaponWorkbench] " + msg));
-                _log.Success("[WeaponWorkbench] ready: weapons=" + catalog.Weapons.Count +
-                             ", items=" + catalog.Items.Count +
-                             ", factoryPresets=" + catalog.Factory.Count +
-                             ", silencers=" + catalog.Items.Values.Count(x => x.IsSilencer) +
-                             ", modFolder=" + folder);
+                WorkbenchStore.SetSources(_templates, _locales, _globals);
+                _log.Success("[WeaponWorkbench] loader ready (catalog deferred until first request), modFolder=" + folder);
             }
             catch (Exception ex)
             {

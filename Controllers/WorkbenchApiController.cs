@@ -41,11 +41,17 @@ namespace WeaponWorkbench.Controllers
             return null;
         }
 
+        private IActionResult EnsureCatalog()
+        {
+            if (WorkbenchStore.EnsureCatalog() && WorkbenchStore.Catalog != null) return null;
+            return StatusCode(503, new { error = "WeaponWorkbench 目录尚未加载：" + (WorkbenchStore.CatalogError ?? "请查看服务器日志") });
+        }
+
         [HttpGet("bootstrap")]
         public IActionResult Bootstrap()
         {
             var denied = Guard(false); if (denied != null) return denied;
-            if (WorkbenchStore.Catalog == null) return StatusCode(503, new { error = "WeaponWorkbench 目录尚未加载，请查看服务器日志" });
+            var missing = EnsureCatalog(); if (missing != null) return missing;
             var cat = WorkbenchStore.Catalog;
             var profiles = WorkbenchService.Profiles(_saveServer, _jsonUtil, _activity);
             var classes = ClassPolicies.All().Select(p => new
@@ -62,7 +68,8 @@ namespace WeaponWorkbench.Controllers
                 maxNameLength = WorkbenchStore.MaxNameLength,
                 profiles,
                 classes,
-                stats = new { weapons = cat.Weapons.Count, items = cat.Items.Count, factoryPresets = cat.Factory.Count(x => cat.Items.ContainsKey(x.Key) && x.Value.Mods.Count > 0) }
+                stats = new { weapons = cat.Weapons.Count, items = cat.Items.Count, factoryPresets = cat.Factory.Count(x => cat.Items.ContainsKey(x.Key) && x.Value.Mods.Count > 0) },
+                catalog = WorkbenchStore.CatalogVersion()
             });
         }
 
@@ -70,7 +77,7 @@ namespace WeaponWorkbench.Controllers
         public IActionResult Weapons()
         {
             var denied = Guard(false); if (denied != null) return denied;
-            if (WorkbenchStore.Catalog == null) return StatusCode(503, new { error = "目录尚未加载" });
+            var missing = EnsureCatalog(); if (missing != null) return missing;
             var cat = WorkbenchStore.Catalog;
             var list = new List<object>();
             foreach (var tpl in cat.Weapons)
@@ -96,7 +103,7 @@ namespace WeaponWorkbench.Controllers
         public IActionResult Weapon(string tpl)
         {
             var denied = Guard(false); if (denied != null) return denied;
-            if (WorkbenchStore.Catalog == null) return StatusCode(503, new { error = "目录尚未加载" });
+            var missing = EnsureCatalog(); if (missing != null) return missing;
             var cat = WorkbenchStore.Catalog;
             if (!cat.Items.TryGetValue(tpl ?? "", out var weapon)) return NotFound(new { error = "武器不存在" });
             var policy = ClassPolicies.For(weapon.ClassKey);
@@ -148,7 +155,7 @@ namespace WeaponWorkbench.Controllers
         public IActionResult Evaluate([FromBody] EvaluateRequest req)
         {
             var denied = Guard(false); if (denied != null) return denied;
-            if (WorkbenchStore.Catalog == null) return StatusCode(503, new { error = "目录尚未加载" });
+            var missing = EnsureCatalog(); if (missing != null) return missing;
             if (req == null || req.Tree == null) return BadRequest(new { error = "缺少预设树" });
             var cat = WorkbenchStore.Catalog;
             if (!cat.Items.ContainsKey(req.WeaponTpl ?? "")) return BadRequest(new { error = "武器不存在" });
@@ -194,7 +201,7 @@ namespace WeaponWorkbench.Controllers
         public async Task<IActionResult> Generate([FromBody] GenerateRequest req, CancellationToken ct)
         {
             var denied = Guard(false); if (denied != null) return denied;
-            if (WorkbenchStore.Catalog == null) return StatusCode(503, new { error = "目录尚未加载" });
+            var missing = EnsureCatalog(); if (missing != null) return missing;
             if (req == null || !WorkbenchStore.Catalog.Items.ContainsKey(req.WeaponTpl ?? "")) return BadRequest(new { error = "武器不存在" });
             var result = await Task.Run(() => GenerateCore(req), ct);
             if (!result.Ok) return BadRequest(new { error = result.Error });
@@ -268,6 +275,7 @@ namespace WeaponWorkbench.Controllers
         public IActionResult Builds([FromQuery] string profileId)
         {
             var denied = Guard(false); if (denied != null) return denied;
+            var missing = EnsureCatalog(); if (missing != null) return missing;
             if (!WorkbenchStore.IsProfileAllowed(profileId)) return StatusCode(403, new { error = "存档不在允许列表内" });
             return Ok(new { builds = WorkbenchService.Builds(profileId, _saveServer) });
         }
@@ -276,6 +284,7 @@ namespace WeaponWorkbench.Controllers
         public async Task<IActionResult> Save([FromBody] SaveBuildRequest req, CancellationToken ct)
         {
             var denied = Guard(true); if (denied != null) return denied;
+            var missing = EnsureCatalog(); if (missing != null) return missing;
             var result = await WorkbenchService.SaveAsync(req, _buildController, _saveServer, _activity, ct);
             if (!result.Ok) return BadRequest(new { error = result.Error });
             return Ok(new { ok = true, build = result.Build, backup = result.Backup });
@@ -285,6 +294,7 @@ namespace WeaponWorkbench.Controllers
         public async Task<IActionResult> Rename(string id, [FromBody] RenameBuildRequest req, CancellationToken ct)
         {
             var denied = Guard(true); if (denied != null) return denied;
+            var missing = EnsureCatalog(); if (missing != null) return missing;
             var result = await WorkbenchService.RenameAsync(req?.ProfileId ?? "", id, req?.Name ?? "", _saveServer, _activity, ct);
             if (!result.Ok) return BadRequest(new { error = result.Error });
             return Ok(new { ok = true, build = result.Build, backup = result.Backup });
@@ -294,9 +304,27 @@ namespace WeaponWorkbench.Controllers
         public async Task<IActionResult> Delete(string id, [FromQuery] string profileId, CancellationToken ct)
         {
             var denied = Guard(true); if (denied != null) return denied;
+            var missing = EnsureCatalog(); if (missing != null) return missing;
             var result = await WorkbenchService.DeleteAsync(profileId ?? "", id, _saveServer, _activity, ct);
             if (!result.Ok) return BadRequest(new { error = result.Error });
             return Ok(new { ok = true, backup = result.Backup });
+        }
+
+        [HttpGet("catalog/version")]
+        public IActionResult CatalogVersion()
+        {
+            var denied = Guard(false); if (denied != null) return denied;
+            var missing = EnsureCatalog(); if (missing != null) return missing;
+            return Ok(WorkbenchStore.CatalogVersion());
+        }
+
+        [HttpPost("catalog/reload")]
+        public IActionResult CatalogReload()
+        {
+            var denied = Guard(true); if (denied != null) return denied;
+            if (!WorkbenchStore.RebuildCatalog())
+                return StatusCode(500, new { error = "目录重建失败：" + (WorkbenchStore.CatalogError ?? "未知错误") });
+            return Ok(WorkbenchStore.CatalogVersion());
         }
 
         [HttpGet("health")]
