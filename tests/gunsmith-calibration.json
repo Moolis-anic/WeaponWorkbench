@@ -1,60 +1,219 @@
 {
-  "note": "In-game readings from user profile (SPT 5.0.1). Values include character skill/mastery effects; our computed stats are theoretical base values. Weight and MOA match; ergo/recoil are lower/higher in game due to skills.",
+  "note": "0.0.2-preview: game readings match the runtime TemplateTable after BetterAttachments patches (1092 attachments + 233 magazines) plus SkillsExtended proficiency ergonomics; vanilla weapon skills are not shown on the modding screen. GS2 AKS-74U has Foldable.Folded=true and its 96/242 reading is the folded reference.",
   "moaFactor": 34.3775,
   "cases": [
     {
       "preset": "Gunsmith 1 -- MP-133",
       "weapon": "54491c4f4bdc2db1078b4568",
-      "bare": { "weight": 1.1, "ergo": 40.16, "moa": 16.5, "vertical": 396, "horizontal": 520 },
-      "presetValues": { "weight": 2.75, "ergo": 61.66, "moa": 21.31, "vertical": 332, "horizontal": 437 }
+      "bare": {
+        "weight": 1.1,
+        "ergo": 40.16,
+        "moa": 16.5,
+        "vertical": 396,
+        "horizontal": 520
+      },
+      "presetValues": {
+        "weight": 2.75,
+        "ergo": 61.66,
+        "moa": 21.31,
+        "vertical": 332,
+        "horizontal": 437
+      }
     },
     {
       "preset": "Gunsmith 2 -- AKS-74U",
       "weapon": "57dc2fa62459775949412633",
-      "bare": { "weight": 1.809, "ergo": 44, "moa": 3.44, "vertical": 108, "horizontal": 272 },
-      "presetValues": { "weight": 2.813, "ergo": 77, "moa": 3.44, "vertical": 96, "horizontal": 242 }
+      "bare": {
+        "weight": 1.809,
+        "ergo": 44,
+        "moa": 3.44,
+        "vertical": 108,
+        "horizontal": 272
+      },
+      "presetValues": {
+        "weight": 2.813,
+        "ergo": 77,
+        "moa": 3.44,
+        "vertical": 96,
+        "horizontal": 242
+      },
+      "foldedReference": {
+        "vertical": 96,
+        "horizontal": 242
+      }
     },
     {
       "preset": "Gunsmith 3 -- MP5",
       "weapon": "5926bb2186f7744b1c6c6e60",
-      "bare": { "weight": 1.21, "ergo": 50, "moa": 6.88, "vertical": 56, "horizontal": 275 },
-      "presetValues": { "weight": 3.874, "ergo": 74, "moa": 6.88, "vertical": 24, "horizontal": 118 }
+      "bare": {
+        "weight": 1.21,
+        "ergo": 50,
+        "moa": 6.88,
+        "vertical": 56,
+        "horizontal": 275
+      },
+      "presetValues": {
+        "weight": 3.874,
+        "ergo": 74,
+        "moa": 6.88,
+        "vertical": 24,
+        "horizontal": 118
+      }
     },
     {
       "preset": "Gunsmith 4 -- OP-SKS",
       "weapon": "587e02ff24597743df3deaeb",
-      "bare": { "weight": 0.82, "ergo": 40, "moa": 2.36, "vertical": 155, "horizontal": 360 },
-      "presetValues": { "weight": 5.929, "ergo": 91, "moa": 1.69, "vertical": 52, "horizontal": 121 }
+      "bare": {
+        "weight": 0.82,
+        "ergo": 40,
+        "moa": 2.36,
+        "vertical": 155,
+        "horizontal": 360
+      },
+      "presetValues": {
+        "weight": 5.929,
+        "ergo": 91,
+        "moa": 1.69,
+        "vertical": 52,
+        "horizontal": 121
+      }
     },
     {
       "preset": "Gunsmith 5 -- M870",
       "weapon": "5a7828548dc32e5a9c28b516",
-      "bare": { "weight": 1.1, "ergo": 45, "moa": 13.75, "vertical": 397, "horizontal": 471 },
-      "presetValues": { "weight": 3.914, "ergo": 91.2, "moa": 18.91, "vertical": 135, "horizontal": 160 }
+      "bare": {
+        "weight": 1.1,
+        "ergo": 45,
+        "moa": 13.75,
+        "vertical": 397,
+        "horizontal": 471
+      },
+      "presetValues": {
+        "weight": 3.914,
+        "ergo": 91.2,
+        "moa": 18.91,
+        "vertical": 135,
+        "horizontal": 160
+      }
     },
     {
       "preset": "Gunsmith 6 -- AKM",
       "weapon": "59d6088586f774275f37482f",
-      "bare": { "weight": 2.092, "ergo": 28, "moa": 2.3, "vertical": 121, "horizontal": 298 },
-      "presetValues": { "weight": 4.898, "ergo": 90.5, "moa": 2.3, "vertical": 59, "horizontal": 145 }
+      "bare": {
+        "weight": 2.092,
+        "ergo": 28,
+        "moa": 2.3,
+        "vertical": 121,
+        "horizontal": 298
+      },
+      "presetValues": {
+        "weight": 4.898,
+        "ergo": 90.5,
+        "moa": 2.3,
+        "vertical": 59,
+        "horizontal": 145
+      }
     },
     {
       "preset": "Gunsmith 7 -- M4A1",
       "weapon": "5447a9cd4bdc2dbd208b4567",
-      "bare": { "weight": 0.75, "ergo": 48, "moa": 0.34, "vertical": 119, "horizontal": 342 },
-      "presetValues": { "weight": 3.52, "ergo": 100, "moa": 2.36, "vertical": 43, "horizontal": 122 }
+      "bare": {
+        "weight": 0.75,
+        "ergo": 48,
+        "moa": 0.34,
+        "vertical": 119,
+        "horizontal": 342
+      },
+      "presetValues": {
+        "weight": 3.52,
+        "ergo": 100,
+        "moa": 2.36,
+        "vertical": 43,
+        "horizontal": 122
+      }
     },
     {
       "preset": "Gunsmith 8 -- AKS-74N",
       "weapon": "5ab8e9fcd8ce870019439434",
-      "bare": { "weight": 2.092, "ergo": 32, "moa": 1.99, "vertical": 90, "horizontal": 244 },
-      "presetValues": { "weight": 3.941, "ergo": 93.25, "moa": 1.99, "vertical": 31, "horizontal": 83 }
+      "bare": {
+        "weight": 2.092,
+        "ergo": 32,
+        "moa": 1.99,
+        "vertical": 90,
+        "horizontal": 244
+      },
+      "presetValues": {
+        "weight": 3.941,
+        "ergo": 93.25,
+        "moa": 1.99,
+        "vertical": 31,
+        "horizontal": 83
+      }
     },
     {
       "preset": "Gunsmith 9 -- P226R",
       "weapon": "56d59856d2720bd8418b456a",
-      "bare": { "weight": 0.231, "ergo": 80.48, "moa": 0.0, "vertical": 381, "horizontal": 274 },
-      "presetValues": { "weight": 0.907, "ergo": 92.48, "moa": 10.52, "vertical": 329, "horizontal": 236 }
+      "bare": {
+        "weight": 0.231,
+        "ergo": 80.48,
+        "moa": 0.0,
+        "vertical": 381,
+        "horizontal": 274
+      },
+      "presetValues": {
+        "weight": 0.907,
+        "ergo": 92.48,
+        "moa": 10.52,
+        "vertical": 329,
+        "horizontal": 236
+      }
+    },
+    {
+      "preset": "PL-15 - Balanced",
+      "weapon": "602a9740da11d6478d5a06dc",
+      "presetValues": {
+        "ergo": null,
+        "moa": 11.0,
+        "vertical": 258,
+        "horizontal": 210
+      },
+      "note": "BA SRD9 recoil -8; default prof-recoil off"
     }
-  ]
+  ],
+  "tolerances": {
+    "ergo": 0.5,
+    "recoil": 2.0,
+    "moa": 0.05,
+    "weight": 0.001
+  },
+  "skills": {
+    "vanillaPerLevel": {
+      "recoilPct": -10,
+      "ergoPct": 0.2,
+      "source": "user in-game reading",
+      "appliesToModdingScreen": false
+    },
+    "skillsExtended": {
+      "NatoWeapons": {
+        "ErgoMod": 0.6,
+        "RecoilReduction": 0.4,
+        "weapons": 134
+      },
+      "EasternWeapons": {
+        "ErgoMod": 0.4,
+        "RecoilReduction": 0.3,
+        "weapons": 89
+      }
+    },
+    "profile": {
+      "Pistol": 1,
+      "SMG": 1,
+      "Assault": 2,
+      "Shotgun": 2,
+      "Sniper": 4,
+      "DMR": 1,
+      "UsecArsystems": 1,
+      "BearAksystems": 1
+    }
+  }
 }

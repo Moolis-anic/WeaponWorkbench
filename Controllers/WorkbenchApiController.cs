@@ -356,6 +356,14 @@ namespace WeaponWorkbench.Controllers
             return Ok(WorkbenchStore.CatalogVersion());
         }
 
+        [HttpGet("self-test")]
+        public IActionResult SelfTest([FromQuery] string profileId = "")
+        {
+            var denied = Guard(false); if (denied != null) return denied;
+            var missing = EnsureCatalog(); if (missing != null) return missing;
+            return Ok(Calibration.Run(WorkbenchStore.Catalog, _saveServer, profileId ?? ""));
+        }
+
         [HttpGet("health")]
         public IActionResult Health()
         {
