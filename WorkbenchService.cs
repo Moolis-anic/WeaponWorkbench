@@ -130,7 +130,7 @@ namespace WeaponWorkbench
                 if (string.IsNullOrEmpty(username)) username = id;
                 if (string.IsNullOrEmpty(nickname)) nickname = username;
                 var builds = p?.UserBuildData?.WeaponBuilds ?? new List<WeaponBuild>();
-                int editable = builds.Count(b => WorkbenchStore.IsEditable(id, b.Id.ToString()));
+                int editable = builds.Count;
                 bool inRaid = false;
                 try { inRaid = activity != null && activity.IsInRaid(kv.Key); } catch { }
                 list.Add(new ProfileSummaryDto
@@ -153,16 +153,12 @@ namespace WeaponWorkbench
             foreach (var b in builds)
             {
                 var id = b.Id.ToString();
-                bool editable = WorkbenchStore.IsEditable(profileId, id);
+                // 0.0.3-alpha: every preset in userbuilds.weaponBuilds is editable; source is a display label only.
+                bool editable = true;
                 string source, label;
-                if (editable)
-                {
-                    if (string.Equals(id, WorkbenchStore.KnownUserBuildId, StringComparison.OrdinalIgnoreCase)) { source = "user"; label = "用户预设"; }
-                    else if (IsCreated(profileId, id)) { source = "tool"; label = "本工具创建"; }
-                    else { source = "user"; label = "可编辑"; }
-                }
-                else if ((b.Name ?? "").StartsWith("GunSmith", StringComparison.OrdinalIgnoreCase)) { source = "spt"; label = "SPT 内置 · 只读"; }
-                else { source = "protected"; label = "未确认归属 · 只读"; }
+                if (IsCreated(profileId, id)) { source = "tool"; label = "本工具创建"; }
+                else if ((b.Name ?? "").StartsWith("GunSmith", StringComparison.OrdinalIgnoreCase)) { source = "spt"; label = "SPT 内置"; }
+                else { source = "user"; label = "用户预设"; }
                 var tree = BuildFromItems(b.Items, b.Root);
                 var weaponTpl = tree?.Tpl ?? "";
                 list.Add(new BuildSummaryDto
@@ -257,7 +253,6 @@ namespace WeaponWorkbench
                     if (string.IsNullOrEmpty(req.TargetId) || !MongoId.IsValidMongoId(req.TargetId)) { result.Error = "缺少要覆盖的预设 ID"; return result; }
                     target = builds.FirstOrDefault(b => string.Equals(b.Id.ToString(), req.TargetId, StringComparison.OrdinalIgnoreCase));
                     if (target == null) { result.Error = "要覆盖的预设不存在（可能已被删除）"; return result; }
-                    if (!WorkbenchStore.IsEditable(profileId, target.Id.ToString())) { result.Error = "该预设是只读的，禁止覆盖"; return result; }
                     buildId = target.Id.ToString();
                     if (builds.Any(b => !ReferenceEquals(b, target) && string.Equals(b.Name ?? "", name, StringComparison.OrdinalIgnoreCase)))
                     { result.Error = "已存在同名预设：" + name; return result; }
@@ -330,7 +325,6 @@ namespace WeaponWorkbench
                 var builds = profile?.UserBuildData?.WeaponBuilds;
                 var target = builds?.FirstOrDefault(b => string.Equals(b.Id.ToString(), buildId, StringComparison.OrdinalIgnoreCase));
                 if (target == null) { result.Error = "预设不存在"; return result; }
-                if (!WorkbenchStore.IsEditable(profileId, buildId)) { result.Error = "该预设是只读的，禁止改名"; return result; }
                 if (builds.Any(b => !ReferenceEquals(b, target) && string.Equals(b.Name ?? "", name, StringComparison.OrdinalIgnoreCase))) { result.Error = "已存在同名预设：" + name; return result; }
                 var backup = WorkbenchStore.BackupBuilds(profileId, builds);
                 result.Backup = backup ?? "";
@@ -370,7 +364,6 @@ namespace WeaponWorkbench
                 var builds = profile?.UserBuildData?.WeaponBuilds;
                 var target = builds?.FirstOrDefault(b => string.Equals(b.Id.ToString(), buildId, StringComparison.OrdinalIgnoreCase));
                 if (target == null) { result.Error = "预设不存在"; return result; }
-                if (!WorkbenchStore.IsEditable(profileId, buildId)) { result.Error = "该预设是只读的，禁止删除"; return result; }
                 var backup = WorkbenchStore.BackupBuilds(profileId, builds);
                 result.Backup = backup ?? "";
                 var snapshot = new List<WeaponBuild>(builds);

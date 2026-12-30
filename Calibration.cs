@@ -132,6 +132,51 @@ namespace WeaponWorkbench
                 }
             }
 
+            // 0.0.3-alpha diagnostics: MOA validity (bare < 0.38 invalid), factory ranking basis, forced silencer slots.
+            object MoaCheck(string label, string tpl)
+            {
+                if (!cat.Items.ContainsKey(tpl)) return new { label, tpl, found = false, pass = false };
+                var bareTree = cat.Baseline.TryGetValue(tpl, out var bt) ? bt : new BuildNode(tpl);
+                var factoryTree = cat.Factory.TryGetValue(tpl, out var ft) ? ft : new BuildNode(tpl);
+                var bare = BuildLogic.Stats(cat, bareTree);
+                var fac = BuildLogic.Stats(cat, factoryTree);
+                bool bareValid = bare.MoaValid && bare.Moa >= BuildLogic.MinBaselineMoa;
+                bool facValid = fac.MoaValid && fac.Moa >= BuildLogic.MinBaselineMoa;
+                return new
+                {
+                    label, tpl, found = true,
+                    bareMoa = bare.Moa, bareMoaValid = bare.MoaValid, bareBaselineValid = bareValid,
+                    factoryMoa = fac.Moa, factoryMoaValid = fac.MoaValid, factoryComparable = facValid,
+                    pass = true
+                };
+            }
+            var moaChecks = new List<object>
+            {
+                MoaCheck("Glock 18C", "5b1fa9b25acfc40018633c01"),
+                MoaCheck("PL-15", "602a9740da11d6478d5a06dc"),
+                MoaCheck("M4A1", "5447a9cd4bdc2dbd208b4567"),
+                MoaCheck("VSS 9x39", "57838ad32459774a17445cd2")
+            };
+            var silencerChecks = new[]
+            {
+                new { label = "VSS 9x39", tpl = "57838ad32459774a17445cd2", forced = BuildLogic.RequiresSilencer(cat, "57838ad32459774a17445cd2") },
+                new { label = "AS VAL", tpl = "57c44b372459772d2b39b8ce", forced = BuildLogic.RequiresSilencer(cat, "57c44b372459772d2b39b8ce") },
+                new { label = "Kedr-B", tpl = "57f3c6bd24597738e730fa2f", forced = BuildLogic.RequiresSilencer(cat, "57f3c6bd24597738e730fa2f") },
+                new { label = "M4A1", tpl = "5447a9cd4bdc2dbd208b4567", forced = BuildLogic.RequiresSilencer(cat, "5447a9cd4bdc2dbd208b4567") }
+            };
+            var recommendTop = new List<object>();
+            foreach (var cls in new[] { "assaultRifle", "marksmanRifle", "machinegun", "pistol" })
+            {
+                var top = cat.RecommendRank.Where(x => cat.Items.TryGetValue(x.Key, out var wi) && string.Equals(wi.ClassKey, cls, StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(x => x.Value).Take(3)
+                    .Select(x =>
+                    {
+                        var st = BuildLogic.Stats(cat, cat.Factory.TryGetValue(x.Key, out var ft) ? ft : new BuildNode(x.Key));
+                        return new { tpl = x.Key, name = cat.Items[x.Key].Name, rank = x.Value, score = cat.RecommendScore.TryGetValue(x.Key, out var sc) ? sc : 0, moa = st.Moa, moaValid = st.MoaValid };
+                    }).ToList();
+                recommendTop.Add(new { cls, top });
+            }
+
             return new
             {
                 profileId,
@@ -140,6 +185,11 @@ namespace WeaponWorkbench
                 failed,
                 rows,
                 recoilProfOn = rowsOn,
+                moaThreshold = BuildLogic.MinBaselineMoa,
+                moaChecks,
+                silencerChecks,
+                recommendBasis = "factory",
+                recommendTop,
                 skillsConfig = new
                 {
                     loaded = SkillsExtendedConfig.Loaded,

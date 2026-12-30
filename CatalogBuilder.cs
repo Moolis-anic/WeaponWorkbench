@@ -263,6 +263,11 @@ namespace WeaponWorkbench
         /// 0.0.1-beta: five factors (ergo, MOA, recoil, weight, muzzle velocity) on bare weapon data.
         /// RPM is added only for full-auto / burst weapons and never for pistol, shotgun or bolt-action sniper rifles.
         /// </summary>
+        /// <summary>
+        /// 0.0.3-alpha: rank by FACTORY PRESET stats (bare receivers are not a valid sample: 38 weapons have
+        /// root COI = 0 and integrated/bullpup guns look artificially strong when bare). Weapons without a
+        /// factory preset fall back to the bare receiver. MOA below 0.38 is excluded from normalization.
+        /// </summary>
         private static void BuildRecommendations(WorkbenchCatalog catalog)
         {
             foreach (var group in catalog.Weapons.GroupBy(w => catalog.Items[w].ClassKey, StringComparer.OrdinalIgnoreCase))
@@ -270,46 +275,37 @@ namespace WeaponWorkbench
                 var cls = group.Key;
                 if (!ClassPolicies.IsAutoClass(cls)) continue;
                 var policy = ClassPolicies.For(cls);
-                var rows = new List<(string tpl, StatsDto stats, bool rpm)>();
+                var rows = new List<(string tpl, StatsDto stats, bool moaValid, bool rpm)>();
                 foreach (var tpl in group)
                 {
-                    var baseline = catalog.Baseline.TryGetValue(tpl, out var b) ? b : new BuildNode(tpl);
-                    rows.Add((tpl, BuildLogic.Stats(catalog, baseline), ClassPolicies.RpmApplies(cls, catalog.Items[tpl].FireModes)));
+                    var tree = catalog.Factory.TryGetValue(tpl, out var f) ? f : new BuildNode(tpl);
+                    var stats = BuildLogic.Stats(catalog, tree);
+                    bool moaValid = stats.MoaValid && stats.Moa >= BuildLogic.MinBaselineMoa;
+                    rows.Add((tpl, stats, moaValid, ClassPolicies.RpmApplies(cls, catalog.Items[tpl].FireModes)));
                 }
                 if (rows.Count == 0) continue;
 
-                double minRec = rows.Min(x => Rec(x.stats)), maxRec = rows.Max(x => Rec(x.stats));
-                double minErgo = rows.Min(x => x.stats.Ergo), maxErgo = rows.Max(x => x.stats.Ergo);
-                double minMoa = rows.Min(x => x.stats.Moa), maxMoa = rows.Max(x => x.stats.Moa);
-                double minWeight = rows.Min(x => x.stats.Weight), maxWeight = rows.Max(x => x.stats.Weight);
-                double minVel = rows.Min(x => x.stats.Velocity), maxVel = rows.Max(x => x.stats.Velocity);
-                double minRpm = rows.Min(x => x.stats.Rpm), maxRpm = rows.Max(x => x.stats.Rpm);
-
-                static double N(double v, double min, double max, bool lowerBetter)
+                var bounds = new RecommendBounds
                 {
-                    if (Math.Abs(max - min) < 1e-9) return 0.5;
-                    return lowerBetter ? (max - v) / (max - min) : (v - min) / (max - min);
+                    MinErgo = rows.Min(x => x.stats.Ergo), MaxErgo = rows.Max(x => x.stats.Ergo),
+                    MinRecoil = rows.Min(x => Rec(x.stats)), MaxRecoil = rows.Max(x => Rec(x.stats)),
+                    MinWeight = rows.Min(x => x.stats.Weight), MaxWeight = rows.Max(x => x.stats.Weight),
+                    MinVelocity = rows.Min(x => x.stats.Velocity), MaxVelocity = rows.Max(x => x.stats.Velocity),
+                    MinRpm = rows.Min(x => x.stats.Rpm), MaxRpm = rows.Max(x => x.stats.Rpm)
+                };
+                var moaRows = rows.Where(x => x.moaValid).ToList();
+                if (moaRows.Count > 0)
+                {
+                    bounds.HasMoa = true;
+                    bounds.MinMoa = moaRows.Min(x => x.stats.Moa);
+                    bounds.MaxMoa = moaRows.Max(x => x.stats.Moa);
                 }
+                catalog.RecommendBounds[cls] = bounds;
 
                 var scores = new List<(string tpl, double score)>();
                 foreach (var row in rows)
-                {
-                    double wErgo = policy.RecErgo, wMoa = policy.RecMoa, wRec = policy.RecRecoil;
-                    double wWeight = policy.RecWeight, wVel = policy.RecVelocity;
-                    double wRpm = row.rpm ? policy.RecRpm : 0;
-                    double total = wErgo + wMoa + wRec + wWeight + wVel + wRpm;
-                    double s = 0.5;
-                    if (total > 0)
-                    {
-                        s = (wErgo * N(row.stats.Ergo, minErgo, maxErgo, false)
-                             + wMoa * N(row.stats.Moa, minMoa, maxMoa, true)
-                             + wRec * N(Rec(row.stats), minRec, maxRec, true)
-                             + wWeight * N(row.stats.Weight, minWeight, maxWeight, true)
-                             + wVel * N(row.stats.Velocity, minVel, maxVel, false)
-                             + wRpm * N(row.stats.Rpm, minRpm, maxRpm, false)) / total;
-                    }
-                    scores.Add((row.tpl, Math.Round(s * 100.0, 1)));
-                }
+                    scores.Add((row.tpl, ScoreRow(row.stats, row.moaValid, row.rpm, policy, bounds)));
+
                 int rank = 1;
                 foreach (var row in scores.OrderByDescending(x => x.score).ThenBy(x => x.tpl, StringComparer.Ordinal))
                 {
@@ -317,6 +313,42 @@ namespace WeaponWorkbench
                     catalog.RecommendRank[row.tpl] = rank++;
                 }
             }
+        }
+
+        /// <summary>Score a user preset against the same factory-derived class bounds (base stats, no skills).</summary>
+        public static double? ScoreForClass(WorkbenchCatalog catalog, string classKey, StatsDto stats, bool rpmApplies)
+        {
+            if (catalog == null || stats == null || !ClassPolicies.IsAutoClass(classKey)) return null;
+            if (!catalog.RecommendBounds.TryGetValue(classKey ?? "", out var bounds)) return null;
+            var policy = ClassPolicies.For(classKey);
+            bool moaValid = stats.MoaValid && stats.Moa >= BuildLogic.MinBaselineMoa;
+            return ScoreRow(stats, moaValid, rpmApplies, policy, bounds);
+        }
+
+        private static double ScoreRow(StatsDto stats, bool moaValid, bool rpmApplies, ClassPolicy policy, RecommendBounds b)
+        {
+            double wErgo = policy.RecErgo, wMoa = (moaValid && b.HasMoa) ? policy.RecMoa : 0, wRec = policy.RecRecoil;
+            double wWeight = policy.RecWeight, wVel = policy.RecVelocity;
+            double wRpm = rpmApplies ? policy.RecRpm : 0;
+            double total = wErgo + wMoa + wRec + wWeight + wVel + wRpm;
+            double s = 0.5;
+            if (total > 0)
+            {
+                s = (wErgo * N(stats.Ergo, b.MinErgo, b.MaxErgo, false)
+                     + wMoa * N(stats.Moa, b.MinMoa, b.MaxMoa, true)
+                     + wRec * N(Rec(stats), b.MinRecoil, b.MaxRecoil, true)
+                     + wWeight * N(stats.Weight, b.MinWeight, b.MaxWeight, true)
+                     + wVel * N(stats.Velocity, b.MinVelocity, b.MaxVelocity, false)
+                     + wRpm * N(stats.Rpm, b.MinRpm, b.MaxRpm, false)) / total;
+            }
+            return Math.Round(s * 100.0, 1);
+        }
+
+        private static double N(double v, double min, double max, bool lowerBetter)
+        {
+            if (Math.Abs(max - min) < 1e-9) return 0.5;
+            double n = lowerBetter ? (max - v) / (max - min) : (v - min) / (max - min);
+            return Math.Max(0, Math.Min(1, n));
         }
 
         private static double Rec(StatsDto s) => s.Vertical + s.Horizontal * 0.35;

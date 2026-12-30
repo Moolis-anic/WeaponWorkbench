@@ -78,7 +78,7 @@ namespace WeaponWorkbench.Controllers
             }).ToList();
             return Ok(new
             {
-                version = "0.0.2-preview",
+                version = "0.0.3-alpha",
                 maxNameLength = WorkbenchStore.MaxNameLength,
                 profiles,
                 classes,
@@ -94,7 +94,7 @@ namespace WeaponWorkbench.Controllers
             var missing = EnsureCatalog(); if (missing != null) return missing;
             var cat = WorkbenchStore.Catalog;
             var ctx = SkillService.Context(_saveServer, profileId);
-            var list = new List<object>();
+            var weapons = new List<WeaponCardDto>();
             foreach (var tpl in cat.Weapons)
             {
                 var item = cat.Items[tpl];
@@ -102,18 +102,64 @@ namespace WeaponWorkbench.Controllers
                 var baseline = cat.Baseline.TryGetValue(tpl, out var b) ? b : new BuildNode(tpl);
                 var skills = ctx.For(tpl, item.ClassKey);
                 var stats = BuildLogic.Stats(cat, baseline, skills, false);
-                list.Add(new
+                weapons.Add(new WeaponCardDto
                 {
-                    tpl = item.Tpl, name = item.Name, shortName = item.ShortName, classKey = item.ClassKey,
-                    classLabel = policy.Label, caliber = item.Caliber.Replace("Caliber", ""), rpm = item.Rpm,
-                    fireModes = item.FireModes, rpmApplies = ClassPolicies.RpmApplies(item.ClassKey, item.FireModes),
-                    stats, profKey = skills.ProfKey, profLabel = skills.ProfLabel, profLevel = skills.ProfLevel,
-                    recommendScore = cat.RecommendScore.TryGetValue(tpl, out var s) ? s : (double?)null,
-                    recommendRank = cat.RecommendRank.TryGetValue(tpl, out var r) ? r : (int?)null,
-                    auto = policy.AutoGenerate, hasFactory = cat.Factory.TryGetValue(tpl, out var f) && f.Mods.Count > 0
+                    Tpl = item.Tpl, Name = item.Name, ShortName = item.ShortName, ClassKey = item.ClassKey,
+                    ClassLabel = policy.Label, Caliber = item.Caliber.Replace("Caliber", ""), Rpm = item.Rpm,
+                    FireModes = item.FireModes, RpmApplies = ClassPolicies.RpmApplies(item.ClassKey, item.FireModes),
+                    Stats = stats, ProfKey = skills.ProfKey, ProfLabel = skills.ProfLabel, ProfLevel = skills.ProfLevel,
+                    RecommendScore = cat.RecommendScore.TryGetValue(tpl, out var s) ? s : (double?)null,
+                    RecommendRank = cat.RecommendRank.TryGetValue(tpl, out var r) ? r : (int?)null,
+                    Auto = policy.AutoGenerate,
+                    HasFactory = cat.Factory.TryGetValue(tpl, out var f) && f.Mods.Count > 0,
+                    ForcedSilencer = BuildLogic.RequiresSilencer(cat, tpl)
                 });
             }
-            return Ok(new { weapons = list, profileId });
+
+            // 0.0.3-alpha: user presets join the same recommendation pool, scored on base stats against factory bounds.
+            var presets = new List<PresetCardDto>();
+            if (!string.IsNullOrWhiteSpace(profileId))
+            {
+                foreach (var build in WorkbenchService.Builds(profileId, _saveServer))
+                {
+                    if (build.Tree == null || !cat.Items.TryGetValue(build.WeaponTpl ?? "", out var wi)) continue;
+                    var policy = ClassPolicies.For(wi.ClassKey);
+                    var pstats = BuildLogic.Stats(cat, build.Tree);
+                    bool rpm = ClassPolicies.RpmApplies(wi.ClassKey, wi.FireModes);
+                    presets.Add(new PresetCardDto
+                    {
+                        Id = build.Id, Name = build.Name, WeaponTpl = wi.Tpl, WeaponName = wi.Name,
+                        ShortName = wi.ShortName, ClassKey = wi.ClassKey, ClassLabel = policy.Label,
+                        Caliber = wi.Caliber.Replace("Caliber", ""), Rpm = wi.Rpm, RpmApplies = rpm,
+                        Stats = pstats,
+                        RecommendScore = CatalogBuilder.ScoreForClass(cat, wi.ClassKey, pstats, rpm),
+                        Source = build.Source, SourceLabel = build.SourceLabel, ItemCount = build.ItemCount
+                    });
+                }
+            }
+
+            // Merge weapon and preset ranks within each class (same pool, different card colour in the UI).
+            var rankGroups = new Dictionary<string, List<(double score, string sortKey, WeaponCardDto w, PresetCardDto p)>>(StringComparer.OrdinalIgnoreCase);
+            void AddRank(string cls, double score, string sortKey, WeaponCardDto w, PresetCardDto p)
+            {
+                if (!rankGroups.TryGetValue(cls ?? "", out var list)) rankGroups[cls ?? ""] = list = new List<(double, string, WeaponCardDto, PresetCardDto)>();
+                list.Add((score, sortKey, w, p));
+            }
+            foreach (var w in weapons)
+                if (w.RecommendScore.HasValue) AddRank(w.ClassKey, w.RecommendScore.Value, w.Tpl + "|" + w.Name, w, null);
+            foreach (var p in presets)
+                if (p.RecommendScore.HasValue) AddRank(p.ClassKey, p.RecommendScore.Value, p.WeaponTpl + "|" + p.Name, null, p);
+            foreach (var kv in rankGroups)
+            {
+                int rank = 1;
+                foreach (var e in kv.Value.OrderByDescending(x => x.score).ThenBy(x => x.sortKey, StringComparer.Ordinal))
+                {
+                    if (e.w != null) e.w.RecommendRank = rank; else e.p.RecommendRank = rank;
+                    rank++;
+                }
+            }
+
+            return Ok(new { weapons, presets, profileId });
         }
 
         [HttpGet("weapon/{tpl}")]
@@ -166,6 +212,7 @@ namespace WeaponWorkbench.Controllers
                 baseline,
                 baselineStats = BuildLogic.Stats(cat, baseline, skills, false),
                 factoryStats = BuildLogic.Stats(cat, factory, skills, false),
+                forcedSilencer = BuildLogic.RequiresSilencer(cat, tpl),
                 skills = SkillSummary(skills, false),
                 items
             });
@@ -272,7 +319,11 @@ namespace WeaponWorkbench.Controllers
                         {
                             var banned = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ban };
                             var altP = new Optimizer(cat, req.WeaponTpl, options, baseStatsPlain, v.weights, 28, banned).Run(v.key, v.label, v.name);
-                            if (altP != null && seen.Add(BuildLogic.Key(altP.Tree))) { p = altP; break; }
+                            if (altP != null)
+                            {
+                                var altKey = BuildLogic.Key(altP.Tree);
+                                if (!seen.Contains(altKey)) { p = altP; break; }
+                            }
                         }
                     }
                 }

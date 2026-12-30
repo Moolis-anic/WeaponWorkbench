@@ -83,6 +83,8 @@ namespace WeaponWorkbench
         public double Vertical { get; set; }
         public double Horizontal { get; set; }
         public double Moa { get; set; }
+        // 0.0.3-alpha: false when no valid COI (bare receiver without a barrel and root COI = 0).
+        public bool MoaValid { get; set; }
         public double Rpm { get; set; }
         public double Velocity { get; set; }
 
@@ -199,6 +201,68 @@ namespace WeaponWorkbench
                 ["weight"] = Weight
             };
         }
+    }
+
+    /// <summary>Per-class normalization bounds computed from factory preset stats (0.0.3-alpha).</summary>
+    public sealed class RecommendBounds
+    {
+        public double MinErgo { get; set; }
+        public double MaxErgo { get; set; }
+        public double MinRecoil { get; set; }
+        public double MaxRecoil { get; set; }
+        public double MinMoa { get; set; }
+        public double MaxMoa { get; set; }
+        public double MinWeight { get; set; }
+        public double MaxWeight { get; set; }
+        public double MinVelocity { get; set; }
+        public double MaxVelocity { get; set; }
+        public double MinRpm { get; set; }
+        public double MaxRpm { get; set; }
+        public bool HasMoa { get; set; }
+    }
+
+    public sealed class WeaponCardDto
+    {
+        public string Kind { get; set; } = "weapon";
+        public string Tpl { get; set; } = "";
+        public string Name { get; set; } = "";
+        public string ShortName { get; set; } = "";
+        public string ClassKey { get; set; } = "";
+        public string ClassLabel { get; set; } = "";
+        public string Caliber { get; set; } = "";
+        public double Rpm { get; set; }
+        public List<string> FireModes { get; set; } = new List<string>();
+        public bool RpmApplies { get; set; }
+        public StatsDto Stats { get; set; }
+        public string ProfKey { get; set; } = "";
+        public string ProfLabel { get; set; } = "";
+        public int ProfLevel { get; set; }
+        public double? RecommendScore { get; set; }
+        public int? RecommendRank { get; set; }
+        public bool Auto { get; set; }
+        public bool HasFactory { get; set; }
+        public bool ForcedSilencer { get; set; }
+    }
+
+    public sealed class PresetCardDto
+    {
+        public string Kind { get; set; } = "preset";
+        public string Id { get; set; } = "";
+        public string Name { get; set; } = "";
+        public string WeaponTpl { get; set; } = "";
+        public string WeaponName { get; set; } = "";
+        public string ShortName { get; set; } = "";
+        public string ClassKey { get; set; } = "";
+        public string ClassLabel { get; set; } = "";
+        public string Caliber { get; set; } = "";
+        public double Rpm { get; set; }
+        public bool RpmApplies { get; set; }
+        public StatsDto Stats { get; set; }
+        public double? RecommendScore { get; set; }
+        public int? RecommendRank { get; set; }
+        public string Source { get; set; } = "";
+        public string SourceLabel { get; set; } = "";
+        public int ItemCount { get; set; }
     }
 
     public static class OptionalSlots

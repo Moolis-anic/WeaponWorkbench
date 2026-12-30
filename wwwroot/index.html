@@ -63,7 +63,7 @@
       <span class="brand-mark"><svg class="ic"><use href="#i-crosshair"></use></svg></span>
       <div>
         <h1>WEAPON WORKBENCH</h1>
-        <p>SPT 5.0 · 裸枪基准 · 枪械预设生成与存档写入</p>
+        <p>SPT 5.0 · 原厂推荐 · 枪械预设生成与存档写入</p>
       </div>
     </div>
     <div class="topbar-right">
@@ -100,8 +100,8 @@
     <section class="panel center-panel">
       <div id="emptyState" class="empty-state">
         <div class="empty-mark"><svg class="ic"><use href="#i-crosshair"></use></svg></div>
-        <h2>从左侧选择一把武器</h2>
-        <p>所有武器以裸枪为基准。生成器按类别权重安装配件；弹匣、瞄具、战术、前握把、两脚架默认空项，消音器独立开关。</p>
+        <h2>从左侧选择一把武器或预设</h2>
+        <p>编辑与生成以裸枪为基准，左侧推荐排序按原厂预设数据；存档内预设与武器同池排名。弹匣、瞄具、战术、前握把、两脚架默认空项，消音器独立开关（必需消音枪口除外）。</p>
       </div>
 
       <div id="weaponView" class="hidden">
@@ -134,7 +134,7 @@
           <label class="toggle-card strong">
             <input type="checkbox" id="optSuppressor" />
             <span class="toggle-ui"></span>
-            <span><b>消音器</b><small>开启后必须安装，关闭时不安装</small></span>
+            <span><b>消音器</b><small id="optSuppressorHint">开启后必须安装，关闭时不安装</small></span>
           </label>
           <label class="toggle-card">
             <input type="checkbox" id="optMagazine" />
@@ -229,10 +229,14 @@
           </div>
           <button id="refreshBuildsBtn" class="btn tiny ghost"><svg class="ic"><use href="#i-refresh"></use></svg>刷新</button>
         </div>
+        <div class="search-wrap builds-search">
+          <svg class="ic"><use href="#i-search"></use></svg>
+          <input id="buildSearch" class="field" type="search" placeholder="搜索预设名称 / 武器 / 来源…" autocomplete="off" />
+        </div>
         <div class="legend">
-          <span><i class="dot user"></i>用户 / 本工具创建</span>
-          <span><i class="dot spt"></i>SPT 内置 · 只读</span>
-          <span><i class="dot locked"></i>未确认归属 · 只读</span>
+          <span><i class="dot user"></i>用户预设 / 本工具创建</span>
+          <span><i class="dot spt"></i>SPT 内置</span>
+          <span>均可编辑、改名、覆盖与删除</span>
         </div>
         <div id="buildList" class="build-list"></div>
       </div>

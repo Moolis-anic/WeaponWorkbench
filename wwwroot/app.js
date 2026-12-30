@@ -31,7 +31,10 @@
     boot: null,
     profileId: '',
     weapons: [],
+    presets: [],
     builds: [],
+    buildSearch: '',
+    activePresetId: null,
     classFilter: 'all',
     search: '',
     sort: 'recommend',
@@ -57,6 +60,12 @@
 
   function defaultOptions() {
     return { suppressor: false, maxWeight: null, magazine: false, optic: false, tactical: false, foregrip: false, bipod: false };
+  }
+
+  function defaultOptionsFor(detail) {
+    const o = defaultOptions();
+    if (detail && detail.forcedSilencer) o.suppressor = true;
+    return o;
   }
 
   async function api(path, opts) {
@@ -196,8 +205,8 @@
       }
       S.profileId = profiles.some((p) => p.id === saved) ? saved : profiles[0].id;
       renderProfiles();
-      await loadWeapons();
       await loadBuilds();
+      await loadWeapons();
     } catch (e) {
       setServerState(false, '连接失败');
       $('weaponList').innerHTML = '<div class="side-empty">' + esc(e.message) + '</div>';
@@ -218,9 +227,12 @@
     S.profileId = $('profileSelect').value;
     localStorage.setItem('ww.profile', S.profileId);
     S.editingId = null;
+    S.activePresetId = null;
     S.loadedReadOnly = false;
-    await loadWeapons();
+    S.buildSearch = '';
+    if ($('buildSearch')) $('buildSearch').value = '';
     await loadBuilds();
+    await loadWeapons();
     if (S.selectedTpl) {
       const detail = await api('/weapon/' + encodeURIComponent(S.selectedTpl) + '?profileId=' + encodeURIComponent(S.profileId));
       detail.itemMap = {};
@@ -236,6 +248,7 @@
     const q = S.profileId ? ('?profileId=' + encodeURIComponent(S.profileId)) : '';
     const data = await api('/weapons' + q);
     S.weapons = data.weapons || [];
+    S.presets = data.presets || [];
     renderChips();
     renderWeaponList();
   }
@@ -255,7 +268,7 @@
   function weaponVisible(w) {
     if (S.classFilter !== 'all' && w.classKey !== S.classFilter) return false;
     if (S.search) {
-      const hay = (w.name + ' ' + w.shortName + ' ' + w.classLabel + ' ' + w.caliber + ' ' + w.tpl).toLowerCase();
+      const hay = (w.name + ' ' + (w.shortName || '') + ' ' + (w.weaponName || '') + ' ' + w.classLabel + ' ' + w.caliber + ' ' + (w.tpl || w.weaponTpl || '')).toLowerCase();
       if (!hay.includes(S.search.toLowerCase())) return false;
     }
     return true;
@@ -275,14 +288,36 @@
     return arr;
   }
 
+  function presetCard(p) {
+    const st = p.stats || {};
+    return `
+      <button class="weapon-card is-preset ${p.id === S.activePresetId ? 'active' : ''}" data-preset-id="${esc(p.id)}" data-tpl="${esc(p.weaponTpl)}">
+        <span class="row1">
+          <span class="w-ic">${icon('user')}</span>
+          <strong>${esc(p.name)}</strong>
+          ${p.recommendRank ? `<span class="rank">#${p.recommendRank}</span>` : ''}
+        </span>
+        <span class="row2">
+          <span class="tag preset-tag">我的预设</span>
+          <span class="tag">${esc(p.weaponName)}</span>
+          <span class="tag">${esc(p.classLabel)}</span>
+          <span class="tag">人机 ${num(st.ergo, 1)}</span>
+          <span class="tag">后坐 ${num(st.vertical, 0)}/${num(st.horizontal, 0)}</span>
+          ${p.recommendScore != null ? `<span class="tag score">推荐 ${num(p.recommendScore, 0)}</span>` : ''}
+        </span>
+      </button>`;
+  }
+
   function renderWeaponList() {
-    const list = sortedWeapons(S.weapons.filter(weaponVisible));
-    $('weaponCount').textContent = list.length + ' / ' + S.weapons.length;
-    if (!list.length) { $('weaponList').innerHTML = '<div class="side-empty">没有匹配的武器。</div>'; return; }
+    const all = S.weapons.concat(S.presets || []);
+    const list = sortedWeapons(all.filter(weaponVisible));
+    $('weaponCount').textContent = list.length + ' / ' + all.length;
+    if (!list.length) { $('weaponList').innerHTML = '<div class="side-empty">没有匹配的武器或预设。</div>'; return; }
     $('weaponList').innerHTML = list.map((w) => {
+      if (w.kind === 'preset') return presetCard(w);
       const st = w.stats || {};
       return `
-      <button class="weapon-card ${w.tpl === S.selectedTpl ? 'active' : ''}" data-tpl="${esc(w.tpl)}">
+      <button class="weapon-card ${w.tpl === S.selectedTpl && !S.activePresetId ? 'active' : ''}" data-tpl="${esc(w.tpl)}">
         <span class="row1">
           <span class="w-ic">${icon(classIcon(w.classKey))}</span>
           <strong>${esc(w.name)}</strong>
@@ -311,11 +346,12 @@
       S.selectedTpl = tpl;
       S.detail = detail;
       S.tree = clone(detail.baseline);
-      S.options = defaultOptions();
+      S.options = defaultOptionsFor(detail);
       S.evaluation = null;
       S.proposals = [];
       S.selectedProposal = -1;
       S.editingId = null;
+      S.activePresetId = null;
       S.loadedReadOnly = false;
       S.name = '';
       S.nameTouched = false;
@@ -347,11 +383,12 @@
     const base = S.detail.baselineStats || {};
     $('weaponClass').textContent = p.label + ' / ' + w.classKey;
     $('weaponName').textContent = w.name;
+    const moaTag = (base.moaValid !== false && Number(base.moa) >= 0.38) ? num(base.moa, 2) : '—';
     $('weaponMeta').innerHTML = `
       <span class="tag">${icon('caliber')}${esc(w.caliber || '—')}</span>
       ${w.rpmApplies ? `<span class="tag rpm">${icon('rpm')}${num(w.rpm, 0)} RPM</span>` : `<span class="tag muted">${icon('rpm')}${num(w.rpm, 0)} RPM · 不计入推荐</span>`}
       <span class="tag vel">${icon('velocity')}${num(base.velocity, 0)} m/s</span>
-      <span class="tag">${icon('moa')}MOA ${num(base.moa, 2)}</span>
+      <span class="tag">${icon('moa')}MOA ${moaTag}</span>
       <span class="tag">${icon('weight')}${num(base.weight, 3)} kg</span>
       <span class="tag muted">推荐参考：${esc(p.recommendNote || '—')}</span>`;
     const canAuto = !!p.autoGenerate;
@@ -373,7 +410,15 @@
   }
 
   function syncOptionControls() {
-    $('optSuppressor').checked = !!S.options.suppressor;
+    const forced = !!(S.detail && S.detail.forcedSilencer);
+    const sup = $('optSuppressor');
+    if (forced) S.options.suppressor = true;
+    sup.checked = forced ? true : !!S.options.suppressor;
+    sup.disabled = forced;
+    const supCard = sup.closest('.toggle-card');
+    if (supCard) supCard.title = forced ? '该武器必需消音枪口，不可关闭' : '';
+    const supHint = $('optSuppressorHint');
+    if (supHint) supHint.textContent = forced ? '该武器必需消音枪口，不可关闭' : '开启后必须安装，关闭时不安装';
     const avail = optionalAvailability();
     for (const [key, id] of OPTIONAL_FIELDS) {
       const input = $(id);
@@ -388,7 +433,7 @@
   }
 
   function readOptionControls(resetProposals) {
-    S.options.suppressor = $('optSuppressor').checked;
+    S.options.suppressor = (S.detail && S.detail.forcedSilencer) ? true : $('optSuppressor').checked;
     for (const [key, id] of OPTIONAL_FIELDS) S.options[key] = $(id).checked;
     const raw = $('maxWeight').value.trim();
     const v = raw === '' ? null : Number(raw);
@@ -401,9 +446,15 @@
     evaluateNow();
   }
 
-  function statCard(ic, label, value, unit, baseline, better, digits) {
+  function statCard(ic, label, value, unit, baseline, better, digits, opts) {
     let delta = '裸枪基准', cls = '';
-    if (baseline != null && value != null) {
+    let display = num(value, digits);
+    if (opts && opts.currentValid === false) {
+      display = '—';
+      delta = opts.invalidText || '无有效读数';
+    } else if (opts && opts.baselineValid === false) {
+      delta = opts.invalidBaseText || '基准无效';
+    } else if (baseline != null && value != null) {
       const d = value - baseline;
       if (Math.abs(d) > Math.pow(10, -digits) / 2) {
         const good = better === 'high' ? d > 0 : d < 0;
@@ -413,7 +464,7 @@
     }
     return `<div class="stat-card">
       <div class="lab">${icon(ic)}<span>${esc(label)}</span></div>
-      <div class="val">${num(value, digits)}<span class="unit">${esc(unit)}</span></div>
+      <div class="val">${display}<span class="unit">${esc(unit)}</span></div>
       <div class="delta ${cls}">${esc(delta)}</div>
     </div>`;
   }
@@ -426,7 +477,12 @@
       statCard('ergo', '人机工效', s.ergo, '', base.ergo, 'high', 2) +
       statCard('recoil', '垂直后坐力', s.vertical, '', base.vertical, 'low', 0) +
       statCard('recoil', '水平后坐力', s.horizontal, '', base.horizontal, 'low', 0) +
-      statCard('moa', '精准度 MOA', s.moa, '', base.moa, 'low', 2) +
+      statCard('moa', '精准度 MOA', s.moa, '', base.moa, 'low', 2, {
+        currentValid: s.moaValid !== false,
+        baselineValid: base.moaValid !== false && Number(base.moa) >= 0.38,
+        invalidText: '无有效枪管',
+        invalidBaseText: '基准无效'
+      }) +
       statCard('weight', '重量', s.weight, 'kg', base.weight, 'low', 3) +
       statCard('velocity', '膛口初速', s.velocity, 'm/s', base.velocity, 'high', 0);
     renderSkillPanel();
@@ -677,9 +733,11 @@
     S.selectedProposal = index;
     S.tree = clone(p.tree);
     S.editingId = null;
+    S.activePresetId = null;
     S.loadedReadOnly = false;
     S.name = p.suggestedName || '';
     S.nameTouched = false;
+    renderWeaponList();
     renderProposals();
     renderSaveBox();
     renderSlotTree();
@@ -722,7 +780,6 @@
     $('buildName').value = S.name || '';
     const badge = $('saveModeBadge');
     if (S.editingId) { badge.textContent = '覆盖已有预设'; badge.className = 'badge good'; }
-    else if (S.loadedReadOnly) { badge.textContent = '只读模板 · 另存'; badge.className = 'badge locked'; }
     else { badge.textContent = '新建预设'; badge.className = 'badge'; }
     $('saveOverwriteBtn').classList.toggle('hidden', !S.editingId);
     $('saveCreateBtn').disabled = !S.selectedTpl || S.busy;
@@ -734,8 +791,8 @@
     const res = nameValid(S.name);
     const el = $('nameHint');
     const empty = !String(S.name || '').trim();
-    el.textContent = S.loadedReadOnly ? '只读预设不可覆盖；请修改名称后另存为新预设。' : (empty ? '仅允许英文字母、数字、空格和 -，最长 40 字符。' : res.msg);
-    el.className = 'name-hint' + (res.ok || S.loadedReadOnly || empty ? '' : ' bad');
+    el.textContent = empty ? '仅允许英文字母、数字、空格和 -，最长 40 字符。' : res.msg;
+    el.className = 'name-hint' + (res.ok || empty ? '' : ' bad');
   }
 
   async function saveBuild(mode) {
@@ -751,10 +808,12 @@
       const payload = { profileId: S.profileId, weaponTpl: S.selectedTpl, tree: S.tree, name: res.name, mode, targetId: mode === 'overwrite' ? S.editingId : '' };
       const out = await api('/builds', { method: 'POST', body: JSON.stringify(payload) });
       S.editingId = out.build.id;
+      S.activePresetId = out.build.id;
       S.loadedReadOnly = false;
       S.name = out.build.name;
       S.nameTouched = true;
       await loadBuilds();
+      await loadWeapons();
       renderSaveBox();
       notice.textContent = '已保存到存档。回游戏后请重开改枪界面或重新登录以刷新列表。' + (out.backup ? ' 备份：' + out.backup : '');
       notice.className = 'save-notice ok';
@@ -780,20 +839,24 @@
   }
 
   function renderBuilds() {
-    const editable = S.builds.filter((b) => b.editable).length;
-    $('buildsSummary').textContent = S.builds.length + ' 条预设 · ' + editable + ' 条可编辑 · ' + (S.builds.length - editable) + ' 条只读';
-    if (!S.builds.length) { $('buildList').innerHTML = '<div class="side-empty">该存档没有武器预设。</div>'; return; }
-    $('buildList').innerHTML = S.builds.map((b) => {
-      const badgeClass = b.source === 'spt' ? 'locked' : (b.source === 'protected' ? 'locked' : 'good');
+    const all = S.builds;
+    const q = (S.buildSearch || '').toLowerCase();
+    const list = !q ? all : all.filter((b) => (b.name + ' ' + (b.weaponName || '') + ' ' + (b.weaponTpl || '') + ' ' + (b.sourceLabel || '')).toLowerCase().includes(q));
+    $('buildsSummary').textContent = (q ? ('匹配 ' + list.length + ' / 总 ' + all.length + ' 条') : (all.length + ' 条预设')) + ' · 全部可编辑';
+    if (!all.length) { $('buildList').innerHTML = '<div class="side-empty">该存档没有武器预设。</div>'; return; }
+    if (!list.length) { $('buildList').innerHTML = '<div class="side-empty">没有匹配的预设。</div>'; return; }
+    $('buildList').innerHTML = list.map((b) => {
+      const badgeClass = b.source === 'spt' ? 'badge' : 'badge good';
       return `<div class="build-card">
         <div class="b-top">
           <div><div class="b-name">${esc(b.name)}</div><div class="b-sub">${esc(b.weaponName || b.weaponTpl || '未知武器')} · ${b.itemCount} 件</div></div>
-          <span class="badge ${badgeClass}">${b.editable ? '' : icon('lock') + ' '}${esc(b.sourceLabel)}</span>
+          <span class="${badgeClass}">${esc(b.sourceLabel)}</span>
         </div>
         <div class="b-actions">
-          <button class="btn tiny ghost" data-build-action="load" data-id="${esc(b.id)}">${icon('swap')}加载${b.editable ? '' : ' / 另存'}</button>
+          <button class="btn tiny ghost" data-build-action="load" data-id="${esc(b.id)}">${icon('swap')}加载</button>
           <button class="btn tiny ghost" data-build-action="code" data-id="${esc(b.id)}">${icon('copy')}改枪码</button>
-          ${b.editable ? `<button class="btn tiny ghost" data-build-action="rename" data-id="${esc(b.id)}">改名</button><button class="btn tiny danger" data-build-action="delete" data-id="${esc(b.id)}">${icon('trash')}删除</button>` : ''}
+          <button class="btn tiny ghost" data-build-action="rename" data-id="${esc(b.id)}">改名</button>
+          <button class="btn tiny danger" data-build-action="delete" data-id="${esc(b.id)}">${icon('trash')}删除</button>
         </div>
       </div>`;
     }).join('');
@@ -810,9 +873,11 @@
     S.selectedProposal = -1;
     S.name = b.name;
     S.nameTouched = true;
-    S.loadedReadOnly = !b.editable;
-    S.editingId = b.editable ? b.id : null;
+    S.loadedReadOnly = false;
+    S.editingId = b.id;
+    S.activePresetId = b.id;
     S.picker = null;
+    renderWeaponList();
     syncOptionControls();
     renderProposals();
     renderSlotTree();
@@ -830,7 +895,7 @@
     const action = btn.dataset.buildAction;
     if (action === 'load') {
       await loadBuild(b);
-      toast(b.editable ? '已加载预设到编辑器' : '已作为只读模板加载；改名后可另存');
+      toast('已加载预设到编辑器');
     } else if (action === 'code') {
       await loadBuild(b);
       await evaluateNow();
@@ -846,6 +911,7 @@
         await api('/builds/' + encodeURIComponent(b.id), { method: 'PATCH', body: JSON.stringify({ profileId: S.profileId, name: chk.name }) });
         if (S.editingId === b.id) S.name = chk.name;
         await loadBuilds();
+        await loadWeapons();
         renderSaveBox();
         toast('已改名：' + chk.name);
       } catch (e) { toast(e.message, true); }
@@ -854,7 +920,9 @@
       try {
         await api('/builds/' + encodeURIComponent(b.id) + '?profileId=' + encodeURIComponent(S.profileId), { method: 'DELETE' });
         if (S.editingId === b.id) { S.editingId = null; S.loadedReadOnly = false; }
+        if (S.activePresetId === b.id) S.activePresetId = null;
         await loadBuilds();
+        await loadWeapons();
         renderSaveBox();
         toast('已删除：' + b.name);
       } catch (e) { toast(e.message, true); }
@@ -884,15 +952,17 @@
 
   function resetTree(tree, options) {
     S.tree = clone(tree);
-    S.options = options || defaultOptions();
+    S.options = options || defaultOptionsFor(S.detail);
     S.proposals = [];
     S.selectedProposal = -1;
     S.editingId = null;
+    S.activePresetId = null;
     S.loadedReadOnly = false;
     S.name = '';
     S.nameTouched = false;
     S.picker = null;
     syncOptionControls();
+    renderWeaponList();
     renderProposals();
     renderSlotTree();
     renderSaveBox();
@@ -909,8 +979,16 @@
       const btn = e.target.closest('[data-class]'); if (!btn) return;
       S.classFilter = btn.dataset.class; renderChips(); renderWeaponList();
     });
-    $('weaponList').addEventListener('click', (e) => {
-      const card = e.target.closest('[data-tpl]'); if (card) openWeapon(card.dataset.tpl);
+    $('weaponList').addEventListener('click', async (e) => {
+      const card = e.target.closest('[data-tpl]'); if (!card) return;
+      const presetId = card.dataset.presetId;
+      if (presetId) {
+        let b = S.builds.find((x) => x.id === presetId);
+        if (!b) { await loadBuilds(); b = S.builds.find((x) => x.id === presetId); }
+        if (b) await loadBuild(b); else toast('该预设已不存在', true);
+      } else {
+        openWeapon(card.dataset.tpl);
+      }
     });
     $('slotTree').addEventListener('click', onSlotAction);
     $('skillPanel').addEventListener('change', (e) => {
@@ -928,7 +1006,7 @@
     $('generateBtn').addEventListener('click', generate);
     $('resetBareBtn').addEventListener('click', async () => {
       if (!S.detail) return;
-      await resetTree(S.detail.baseline, defaultOptions());
+      await resetTree(S.detail.baseline, defaultOptionsFor(S.detail));
       toast('已恢复裸枪');
     });
     $('applyFactoryBtn').addEventListener('click', async () => {
@@ -955,6 +1033,7 @@
     $('pickerClearBtn').addEventListener('click', () => applyPart(null));
     $('refreshBuildsBtn').addEventListener('click', loadBuilds);
     $('buildList').addEventListener('click', onBuildAction);
+    if ($('buildSearch')) $('buildSearch').addEventListener('input', (e) => { S.buildSearch = e.target.value.trim(); renderBuilds(); });
     document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
     $('modalClose').addEventListener('click', () => $('modal').classList.add('hidden'));
     $('modal').addEventListener('click', (e) => { if (e.target === $('modal')) $('modal').classList.add('hidden'); });

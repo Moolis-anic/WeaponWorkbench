@@ -40,6 +40,8 @@ namespace WeaponWorkbench
         private readonly Dictionary<string, double> _weights;
         private readonly int _beamWidth;
         private readonly HashSet<string> _banned;
+        private readonly double? _moaRef;
+        private readonly bool _moaRefFactory;
 
         public Optimizer(WorkbenchCatalog cat, string weaponTpl, OptionsDto options, StatsDto baseline, Dictionary<string, double> weights, int beamWidth = 28, HashSet<string> banned = null)
         {
@@ -50,6 +52,22 @@ namespace WeaponWorkbench
             _weights = weights;
             _beamWidth = beamWidth;
             _banned = banned ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            // 0.0.3-alpha: a bare baseline MOA below 0.38 is invalid; fall back to the factory preset MOA so
+            // MOA still participates in optimization for weapons whose bare root COI is an artifact.
+            if (baseline != null && baseline.MoaValid && baseline.Moa >= BuildLogic.MinBaselineMoa)
+            {
+                _moaRef = baseline.Moa;
+            }
+            else if (cat.Factory.TryGetValue(weaponTpl ?? "", out var factoryTree))
+            {
+                var fs = BuildLogic.Stats(cat, factoryTree);
+                if (fs.MoaValid && fs.Moa >= BuildLogic.MinBaselineMoa)
+                {
+                    _moaRef = fs.Moa;
+                    _moaRefFactory = true;
+                }
+            }
         }
 
         public ProposalDto Run(string key, string label, string variantName)
@@ -107,7 +125,7 @@ namespace WeaponWorkbench
                     {
                         var kind = OptionalSlots.Classify(slotRef.Slot.Name);
                         if (kind != OptionalKind.None && !slotRef.Slot.Required && !_options.IsEnabled(kind)) continue;
-                        if (slotRef.Slot.Name.StartsWith("mod_silencer", StringComparison.OrdinalIgnoreCase) && !_options.Suppressor) continue;
+                        if (slotRef.Slot.Name.StartsWith("mod_silencer", StringComparison.OrdinalIgnoreCase) && !slotRef.Slot.Required && !_options.Suppressor) continue;
 
                         foreach (var cand in BuildCandidates(state, slotRef))
                         {
@@ -205,7 +223,8 @@ namespace WeaponWorkbench
                 if (slotRef.Slot.Excluded.Contains(tpl)) continue;
                 if (!_cat.Items.TryGetValue(tpl, out var item)) continue;
                 if (item.ClassKey.Length > 0) continue;
-                if (item.IsSilencer && !_options.Suppressor) continue;
+                bool forcedSilencerSlot = BuildLogic.IsForcedSilencerSlot(_cat, slotRef.Slot);
+                if (item.IsSilencer && !_options.Suppressor && !forcedSilencerSlot) continue;
                 if (item.Suspicious) continue;
                 if (_banned.Contains(tpl)) continue;
                 if (isOptional && !_options.IsEnabled(kind)) continue;
@@ -266,7 +285,9 @@ namespace WeaponWorkbench
             double rec = 0.65 * ((b.Vertical - s.Vertical) / Math.Max(1.0, b.Vertical))
                        + 0.35 * ((b.Horizontal - s.Horizontal) / Math.Max(1.0, b.Horizontal));
             double erg = (s.Ergo - b.Ergo) / Math.Max(1.0, b.Ergo);
-            double moa = (b.Moa - s.Moa) / Math.Max(0.01, b.Moa);
+            double moa = 0;
+            if (_moaRef.HasValue && s.MoaValid)
+                moa = (_moaRef.Value - s.Moa) / Math.Max(BuildLogic.MinBaselineMoa, _moaRef.Value);
             double weight = (b.Weight - s.Weight) / Math.Max(0.1, b.Weight);
             double sum = _weights.TryGetValue("recoil", out var wr) ? wr * rec : 0;
             sum += _weights.TryGetValue("ergo", out var we) ? we * erg : 0;
@@ -281,10 +302,15 @@ namespace WeaponWorkbench
             double recPct = (s.Vertical + s.Horizontal * 0.35) / Math.Max(1.0, b.Vertical + b.Horizontal * 0.35) - 1.0;
             double erg = s.Ergo - b.Ergo;
             double wt = s.Weight - b.Weight;
-            double moaPct = s.Moa / Math.Max(0.01, b.Moa) - 1.0;
+            string moaText = "";
+            if (_moaRef.HasValue && s.MoaValid)
+            {
+                double moaPct = s.Moa / Math.Max(BuildLogic.MinBaselineMoa, _moaRef.Value) - 1.0;
+                moaText = " · " + (_moaRefFactory ? "MOA(原厂) " : "MOA ") + moaPct.ToString("+0.0;-0.0;0", CultureInfo.InvariantCulture) + "%";
+            }
             return string.Format(CultureInfo.InvariantCulture,
-                "相对裸枪：后坐 {0:+0.0;-0.0;0}% · 人机 {1:+0.0;-0.0;0} · MOA {2:+0.0;-0.0;0}% · 重量 {3:+0.00;-0.00;0.00}kg",
-                recPct * 100.0, erg, moaPct * 100.0, wt);
+                "相对裸枪：后坐 {0:+0.0;-0.0;0}% · 人机 {1:+0.0;-0.0;0}{2} · 重量 {3:+0.00;-0.00;0.00}kg",
+                recPct * 100.0, erg, moaText, wt);
         }
 
         public static Dictionary<string, double> VariantWeights(ClassPolicy policy, string variant)

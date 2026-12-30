@@ -16,13 +16,12 @@ namespace WeaponWorkbench
     public sealed class WorkbenchConfig
     {
         public List<string> AllowedProfileIds { get; set; } = new List<string>();
-        public List<string> ExtraEditableBuildIds { get; set; } = new List<string>();
     }
 
     public sealed class ProfileProtection
     {
+        // 0.0.3-alpha: only records presets created by this tool, used for the source badge.
         public List<string> Created { get; set; } = new List<string>();
-        public List<string> UserEditable { get; set; } = new List<string>();
     }
 
     public sealed class ProtectionManifest
@@ -32,7 +31,6 @@ namespace WeaponWorkbench
 
     public static class WorkbenchStore
     {
-        public const string KnownUserBuildId = "6b34be3601001d3307a9f9c5"; // TRG M10 (confirmed editable by the user)
         public const int MaxNameLength = 40;
 
         public static WorkbenchCatalog Catalog { get; private set; }
@@ -166,6 +164,16 @@ namespace WeaponWorkbench
                 Add("57cffb66245977632f391a99", "Magpul M-LOK AFG 前握把");
                 Add("5a7828548dc32e5a9c28b516", "M870");
             }
+            int autoWeapons = 0, factoryBasis = 0;
+            if (cat != null)
+            {
+                foreach (var tpl in cat.Weapons)
+                {
+                    if (!ClassPolicies.IsAutoClass(cat.Items[tpl].ClassKey)) continue;
+                    autoWeapons++;
+                    if (cat.Factory.TryGetValue(tpl, out var f) && f.Mods.Count > 0) factoryBasis++;
+                }
+            }
             return new
             {
                 builtAt = CatalogBuiltAt == default ? null : CatalogBuiltAt.ToString("yyyy-MM-dd HH:mm:ss.fff"),
@@ -175,6 +183,14 @@ namespace WeaponWorkbench
                 weapons = cat?.Weapons.Count ?? 0,
                 items = cat?.Items.Count ?? 0,
                 samples,
+                recommendBasis = "factory",
+                recommend = new
+                {
+                    autoWeapons,
+                    factoryBasis,
+                    bareFallback = autoWeapons - factoryBasis,
+                    classes = cat?.RecommendBounds.Count ?? 0
+                },
                 skillsExtended = new
                 {
                     loaded = SkillsExtendedConfig.Loaded,
@@ -206,20 +222,13 @@ namespace WeaponWorkbench
             return Config.AllowedProfileIds.Contains(profileId, StringComparer.OrdinalIgnoreCase);
         }
 
+        /// <summary>
+        /// 0.0.3-alpha: everything inside userbuilds.weaponBuilds belongs to the profile (SPT default presets
+        /// plus user presets) and is editable. Vanilla base presets live in globals.ItemPresets and never appear here.
+        /// </summary>
         public static bool IsEditable(string profileId, string buildId)
         {
-            if (string.IsNullOrWhiteSpace(buildId)) return false;
-            if (string.Equals(buildId, KnownUserBuildId, StringComparison.OrdinalIgnoreCase)) return true;
-            if (Config?.ExtraEditableBuildIds != null && Config.ExtraEditableBuildIds.Contains(buildId, StringComparer.OrdinalIgnoreCase)) return true;
-            lock (ManifestLock)
-            {
-                if (_manifest.Profiles.TryGetValue(profileId ?? "", out var p) && p != null)
-                {
-                    if (p.Created.Contains(buildId, StringComparer.OrdinalIgnoreCase)) return true;
-                    if (p.UserEditable.Contains(buildId, StringComparer.OrdinalIgnoreCase)) return true;
-                }
-            }
-            return false;
+            return !string.IsNullOrWhiteSpace(buildId);
         }
 
         public static void MarkCreated(string profileId, string buildId)

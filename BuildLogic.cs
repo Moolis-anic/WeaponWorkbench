@@ -14,6 +14,7 @@ namespace WeaponWorkbench
         public Dictionary<string, BuildNode> Baseline { get; } = new Dictionary<string, BuildNode>(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, double> RecommendScore { get; } = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, int> RecommendRank { get; } = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, RecommendBounds> RecommendBounds { get; } = new Dictionary<string, RecommendBounds>(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, string> FactoryFireModes { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> FactoryFoldable { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> KnownSilencerCategories { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -44,6 +45,11 @@ namespace WeaponWorkbench
         /// These are base (no skill / mastery / armor) values.
         /// </summary>
         public const double MoaFactor = 34.3775;
+        /// <summary>
+        /// 0.0.3-alpha: a bare receiver MOA below 0.38 is treated as an invalid baseline (root COI is an artifact;
+        /// the installed barrel COI replaces it). Such values never drive deltas or MOA optimization.
+        /// </summary>
+        public const double MinBaselineMoa = 0.38;
 
         public static StatsDto Stats(WorkbenchCatalog cat, BuildNode tree, ProfileSkills skills = null, bool applyProfRecoil = false)
         {
@@ -94,6 +100,7 @@ namespace WeaponWorkbench
             result.Vertical = Math.Round(mainV, 2);
             result.Horizontal = Math.Round(mainH, 2);
             result.Moa = Math.Round(Math.Max(0, coi * MoaFactor * (1.0 - accuracy / 100.0)), 2);
+            result.MoaValid = coi > 0;
             result.Rpm = root.Rpm;
             result.Velocity = root.InitialSpeed > 0 ? Math.Round(Math.Max(0, root.InitialSpeed * (1.0 + velocityMod / 100.0)), 0) : 0;
 
@@ -167,6 +174,58 @@ namespace WeaponWorkbench
                 if (cat.Items.TryGetValue(node.Tpl ?? "", out var item) && item.IsSilencer) found = true;
             });
             return found;
+        }
+
+        /// <summary>
+        /// 0.0.3-alpha: true when a required slot only accepts silencers (VSS / AS VAL / Kedr-B integral muzzle).
+        /// Such silencers are structural parts and stay allowed even when the optional suppressor switch is off.
+        /// </summary>
+        public static bool IsForcedSilencerSlot(WorkbenchCatalog cat, SlotDef slot)
+        {
+            if (cat == null || slot == null || !slot.Required) return false;
+            bool any = false;
+            foreach (var tpl in slot.Allowed)
+            {
+                if (string.IsNullOrEmpty(tpl) || slot.Excluded.Contains(tpl)) continue;
+                if (!cat.Items.TryGetValue(tpl, out var item)) continue;
+                if (item.ClassKey.Length > 0 || item.Suspicious) continue;
+                any = true;
+                if (!item.IsSilencer) return false;
+            }
+            return any;
+        }
+
+        /// <summary>True when no complete build of this weapon exists without a silencer (integral suppressed weapons).</summary>
+        public static bool RequiresSilencer(WorkbenchCatalog cat, string weaponTpl)
+        {
+            if (cat == null || !cat.Items.TryGetValue(weaponTpl ?? "", out var root)) return false;
+            return RequiresSilencerNode(cat, root, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        }
+
+        private static bool RequiresSilencerNode(WorkbenchCatalog cat, CatalogItem item, HashSet<string> seen)
+        {
+            if (item == null || !seen.Add(item.Tpl)) return false;
+            foreach (var slot in item.Slots)
+            {
+                if (!slot.Required) continue;
+                bool anyCandidate = false;
+                bool anyNonSilencerCompletable = false;
+                foreach (var tpl in slot.Allowed)
+                {
+                    if (string.IsNullOrEmpty(tpl) || slot.Excluded.Contains(tpl)) continue;
+                    if (!cat.Items.TryGetValue(tpl, out var child)) continue;
+                    if (child.ClassKey.Length > 0 || child.Suspicious) continue;
+                    anyCandidate = true;
+                    if (child.IsSilencer) continue;
+                    if (!RequiresSilencerNode(cat, child, new HashSet<string>(seen, StringComparer.OrdinalIgnoreCase)))
+                    {
+                        anyNonSilencerCompletable = true;
+                        break;
+                    }
+                }
+                if (!anyCandidate || !anyNonSilencerCompletable) return true;
+            }
+            return false;
         }
 
         public static List<SlotRef> Slots(WorkbenchCatalog cat, BuildNode root)
@@ -250,7 +309,7 @@ namespace WeaponWorkbench
                 if (slot == null) continue;
                 var kind = OptionalSlots.Classify(slot.Name);
                 if (kind != OptionalKind.None && !slot.Required && !options.IsEnabled(kind)) continue;
-                if (!options.Suppressor && cat.Items.TryGetValue(kv.Value.Tpl ?? "", out var childItem) && childItem.IsSilencer) continue;
+                if (!options.Suppressor && cat.Items.TryGetValue(kv.Value.Tpl ?? "", out var childItem) && childItem.IsSilencer && !IsForcedSilencerSlot(cat, slot)) continue;
                 // If an adapter leads only to a silencer and suppressor is off, the adapter is harmless; keep it only when it exists.
                 copy.Mods[kv.Key] = StripOptional(cat, kv.Value, options);
             }
@@ -266,14 +325,15 @@ namespace WeaponWorkbench
 
             var allNodes = new List<BuildNode>();
 
-            void Visit(BuildNode node, bool isRoot)
+            void Visit(BuildNode node, bool isRoot, SlotDef parentSlot)
             {
                 if (node == null) return;
                 allNodes.Add(node);
                 if (allNodes.Count > 255) { result.Errors.Add("配件数量超过 255 上限"); return; }
                 if (!cat.Items.TryGetValue(node.Tpl ?? "", out var item)) { result.Errors.Add("物品不存在：" + node.Tpl); return; }
                 if (!isRoot && item.ClassKey.Length > 0) { result.Errors.Add("配件槽位中出现了武器：" + item.Name); }
-                if (enforceOptionalPolicy && !options.Suppressor && item.IsSilencer) result.SuppressorViolations.Add("未开启消音器，却安装了：" + item.Name);
+                bool forcedSilencer = parentSlot != null && IsForcedSilencerSlot(cat, parentSlot);
+                if (enforceOptionalPolicy && !options.Suppressor && item.IsSilencer && !forcedSilencer) result.SuppressorViolations.Add("未开启消音器，却安装了：" + item.Name);
 
                 foreach (var kv in node.Mods)
                 {
@@ -286,7 +346,7 @@ namespace WeaponWorkbench
                     var kind = OptionalSlots.Classify(slot.Name);
                     if (enforceOptionalPolicy && kind != OptionalKind.None && !slot.Required && !options.IsEnabled(kind))
                         result.OptionalViolations.Add("未开启可选件：" + item.Name + " / " + slot.Name);
-                    Visit(child, false);
+                    Visit(child, false, slot);
                 }
                 foreach (var slot in item.Slots)
                 {
@@ -294,7 +354,7 @@ namespace WeaponWorkbench
                 }
             }
 
-            Visit(tree, true);
+            Visit(tree, true, null);
 
             if (enforceOptionalPolicy && options != null)
             {
