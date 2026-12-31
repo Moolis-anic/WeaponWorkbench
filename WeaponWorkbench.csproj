@@ -7,7 +7,7 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <AssemblyName>WeaponWorkbench</AssemblyName>
     <RootNamespace>WeaponWorkbench</RootNamespace>
-    <Version>0.0.3-alpha</Version>
+    <Version>0.0.4-alpha</Version>
     <GenerateDependencyFile>false</GenerateDependencyFile>
     <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
     <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>

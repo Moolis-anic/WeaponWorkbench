@@ -55,7 +55,17 @@
     activeTab: 'plans',
     busy: false,
     evalSeq: 0,
-    weightTimer: null
+    weightTimer: null,
+    gunsmithTasks: [],
+    gunsmithSearch: '',
+    gunsmithTask: null,
+    gunsmithCustom: null,
+    gunsmithCheck: null,
+    gunsmithSolution: null,
+    gunsmithBusy: false,
+    gunsmithSeq: 0,
+    customReqItems: [],
+    cgSearch: ''
   };
 
   function defaultOptions() {
@@ -65,6 +75,7 @@
   function defaultOptionsFor(detail) {
     const o = defaultOptions();
     if (detail && detail.forcedSilencer) o.suppressor = true;
+    else if (detail && (detail.unsolvable || detail.silencerAvailable === false)) o.suppressor = false;
     return o;
   }
 
@@ -184,6 +195,7 @@
     if (Math.abs(item.accuracy || 0) > 0.001) parts.push(`<span class="slot-stat ${item.accuracy > 0 ? 'pos' : 'neg'}">精度 ${signed(item.accuracy, 1)}%</span>`);
     if (Math.abs(item.coi || 0) > 0.001) parts.push(`<span class="slot-stat">COI ${num(item.coi, 3)}</span>`);
     if (Math.abs(item.velocity || 0) > 0.001) parts.push(`<span class="slot-stat ${item.velocity > 0 ? 'pos' : 'neg'}">初速 ${signed(item.velocity, 1)}%</span>`);
+    if (Math.abs(item.loudness || 0) > 0.001) parts.push(`<span class="slot-stat ${item.loudness < 0 ? 'pos' : 'neg'}">开火声音 ${signed(item.loudness, 0)}</span>`);
     if (!compact && Math.abs(item.weight || 0) > 0.001) parts.push(`<span class="slot-stat">${num(item.weight, 3)}kg</span>`);
     if (item.silencer) parts.push('<span class="slot-stat sil">消音</span>');
     return parts.join('');
@@ -207,6 +219,7 @@
       renderProfiles();
       await loadBuilds();
       await loadWeapons();
+      await loadGunsmithTasks();
     } catch (e) {
       setServerState(false, '连接失败');
       $('weaponList').innerHTML = '<div class="side-empty">' + esc(e.message) + '</div>';
@@ -345,6 +358,8 @@
       for (const it of (detail.items || [])) detail.itemMap[it.tpl] = it;
       S.selectedTpl = tpl;
       S.detail = detail;
+      if (S.gunsmithTask && S.gunsmithTask.weaponTpl !== tpl) { S.gunsmithTask = null; S.gunsmithSolution = null; S.gunsmithCheck = null; }
+      if (S.gunsmithCustom && S.gunsmithCustom.weaponTpl !== tpl) { S.gunsmithCustom = null; S.gunsmithSolution = null; S.gunsmithCheck = null; }
       S.tree = clone(detail.baseline);
       S.options = defaultOptionsFor(detail);
       S.evaluation = null;
@@ -365,6 +380,7 @@
       renderProposals();
       renderSaveBox();
       renderPicker();
+      renderGunsmithBox();
       switchTab('plans');
       await evaluateNow();
     } catch (e) {
@@ -391,9 +407,9 @@
       <span class="tag">${icon('moa')}MOA ${moaTag}</span>
       <span class="tag">${icon('weight')}${num(base.weight, 3)} kg</span>
       <span class="tag muted">推荐参考：${esc(p.recommendNote || '—')}</span>`;
-    const canAuto = !!p.autoGenerate;
+    const canAuto = !!p.autoGenerate && !(S.detail && S.detail.unsolvable);
     $('generateBtn').disabled = !canAuto;
-    $('generateBtn').title = canAuto ? '' : '该类别不支持自动生成，仅可手动编辑';
+    $('generateBtn').title = (S.detail && S.detail.unsolvable) ? '该武器结构无解：存在无法填满的必需槽位' : (canAuto ? '' : '该类别不支持自动生成，仅可手动编辑');
   }
 
   function optionalAvailability() {
@@ -410,15 +426,23 @@
   }
 
   function syncOptionControls() {
-    const forced = !!(S.detail && S.detail.forcedSilencer);
+    const d = S.detail || {};
+    const forced = !!d.forcedSilencer;
+    const unsolvable = !!d.unsolvable;
+    const silAvail = d.silencerAvailable !== false;
     const sup = $('optSuppressor');
     if (forced) S.options.suppressor = true;
+    else if (unsolvable || !silAvail) S.options.suppressor = false;
     sup.checked = forced ? true : !!S.options.suppressor;
-    sup.disabled = forced;
+    sup.disabled = forced || unsolvable || !silAvail;
     const supCard = sup.closest('.toggle-card');
-    if (supCard) supCard.title = forced ? '该武器必需消音枪口，不可关闭' : '';
+    const supTip = forced ? '该武器必需消音枪口，不可关闭'
+      : (unsolvable ? '该武器结构无解，无法生成方案'
+      : (!silAvail ? '该武器没有兼容消音器'
+      : '开启后必须安装；关闭时不要求，仍可能按属性自动选择'));
+    if (supCard) supCard.title = supTip;
     const supHint = $('optSuppressorHint');
-    if (supHint) supHint.textContent = forced ? '该武器必需消音枪口，不可关闭' : '开启后必须安装，关闭时不安装';
+    if (supHint) supHint.textContent = supTip;
     const avail = optionalAvailability();
     for (const [key, id] of OPTIONAL_FIELDS) {
       const input = $(id);
@@ -433,7 +457,10 @@
   }
 
   function readOptionControls(resetProposals) {
-    S.options.suppressor = (S.detail && S.detail.forcedSilencer) ? true : $('optSuppressor').checked;
+    const d = S.detail || {};
+    if (d.forcedSilencer) S.options.suppressor = true;
+    else if (d.unsolvable || d.silencerAvailable === false) S.options.suppressor = false;
+    else S.options.suppressor = $('optSuppressor').checked;
     for (const [key, id] of OPTIONAL_FIELDS) S.options[key] = $(id).checked;
     const raw = $('maxWeight').value.trim();
     const v = raw === '' ? null : Number(raw);
@@ -484,7 +511,8 @@
         invalidBaseText: '基准无效'
       }) +
       statCard('weight', '重量', s.weight, 'kg', base.weight, 'low', 3) +
-      statCard('velocity', '膛口初速', s.velocity, 'm/s', base.velocity, 'high', 0);
+      statCard('velocity', '膛口初速', s.velocity, 'm/s', base.velocity, 'high', 0) +
+      statCard('loudness', '开火声音', s.loudness == null ? 0 : s.loudness, '', base.loudness == null ? 0 : base.loudness, 'low', 0);
     renderSkillPanel();
   }
 
@@ -570,6 +598,7 @@
       renderStats();
       renderStatus();
       renderSlotTree();
+      if (S.gunsmithTask || S.gunsmithCustom) refreshGunsmithCheck();
     } catch (e) {
       if (seq !== S.evalSeq) return;
       renderStatus();
@@ -704,6 +733,7 @@
   // ---------- proposals ----------
   async function generate() {
     if (S.busy || !S.selectedTpl) return;
+    if (S.detail && S.detail.unsolvable) { toast('该武器结构无解：存在无法填满的必需槽位', true); return; }
     S.busy = true;
     const btn = $('generateBtn');
     btn.disabled = true;
@@ -761,6 +791,264 @@
           <span class="pstat">配件 <b>${(p.parts || []).length}</b></span>
         </div>
       </div>`).join('');
+  }
+
+  // ---------- gunsmith tasks (0.0.4-alpha) ----------
+  const GUN_CATS = {
+    '550aa4cd4bdc2dd8348b456c': '消音器',
+    '55818b164bdc2ddc698b456c': '战术组合设备',
+    '55818af64bdc2d5b648b4570': '前握把'
+  };
+
+  async function loadGunsmithTasks() {
+    try {
+      const data = await api('/gunsmith/tasks');
+      S.gunsmithTasks = data.tasks || [];
+      S.gunsmithQuestTotal = data.quests || 0;
+      renderGunsmith();
+    } catch (e) {
+      $('gunsmithList').innerHTML = '<div class="side-empty">' + esc(e.message) + '</div>';
+    }
+  }
+
+  function constraintChips(task) {
+    const c = task.constraints || {};
+    const chips = [];
+    if (c.ergoMin != null) chips.push('人机 ≥ ' + num(c.ergoMin, 0));
+    if (c.recoilTotalMax != null) chips.push('总后坐 ≤ ' + num(c.recoilTotalMax, 0));
+    if (c.weightMax != null) chips.push('重量 ≤ ' + num(c.weightMax, 2) + ' kg');
+    if (c.magCapMin != null) chips.push('弹匣 ≥ ' + c.magCapMin + ' 发');
+    if (c.magCapMax != null) chips.push('弹匣 ≤ ' + c.magCapMax + ' 发');
+    if (c.widthMin != null) chips.push('宽 ≥ ' + c.widthMin + ' 格');
+    if (c.widthMax != null) chips.push('宽 ≤ ' + c.widthMax + ' 格');
+    if (c.heightMin != null) chips.push('高 ≥ ' + c.heightMin + ' 格');
+    if (c.heightMax != null) chips.push('高 ≤ ' + c.heightMax + ' 格');
+    const reqItems = task.requiredItems || [];
+    if (reqItems.length) chips.push('必装 ' + reqItems.length + ' 件');
+    for (const cat of (task.requiredCategories || [])) chips.push('类别：' + cat.label);
+    return chips;
+  }
+
+  function renderGunsmith() {
+    const list = $('gunsmithList');
+    if (!list) return;
+    const all = S.gunsmithTasks || [];
+    const q = (S.gunsmithSearch || '').toLowerCase();
+    const filtered = !q ? all : all.filter((t) => {
+      const hay = (t.questName + ' ' + t.weaponName + ' ' + t.variantLabel + ' ' + constraintChips(t).join(' ') + ' ' + t.weaponTpl).toLowerCase();
+      return hay.includes(q);
+    });
+    $('gunsmithSummary').textContent = (S.gunsmithQuestTotal || 0) + ' 个任务 · ' + all.length + ' 条条件' + (q ? ' · 匹配 ' + filtered.length : '');
+    if (!all.length) { list.innerHTML = '<div class="side-empty">未读取到枪匠任务（WeaponAssembly）。</div>'; return; }
+    if (!filtered.length) { list.innerHTML = '<div class="side-empty">没有匹配的枪匠任务。</div>'; return; }
+    list.innerHTML = filtered.map((t) => {
+      const active = S.gunsmithTask && S.gunsmithTask.id === t.id;
+      const chips = constraintChips(t);
+      const reqItems = t.requiredItems || [];
+      const pass = t.baselinePass, total = t.checkCount;
+      const badgeCls = pass === total ? 'badge good' : (pass === 0 ? 'badge' : 'badge warn');
+      return `<div class="build-card gunsmith-card ${active ? 'active' : ''}">
+        <div class="b-top">
+          <div>
+            <div class="b-name">${esc(t.questName)}${t.variantLabel ? ' · ' + esc(t.variantLabel) : ''}</div>
+            <div class="b-sub">${esc(t.weaponName)} · 裸枪已过 ${pass}/${total} 项</div>
+          </div>
+          <span class="${badgeCls}">${pass === total ? '裸枪达标' : '需改装'}</span>
+        </div>
+        <div class="g-chips">${chips.map((x) => `<span class="tag">${esc(x)}</span>`).join('')}</div>
+        ${reqItems.length ? `<div class="g-req">${reqItems.map((x) => `<span class="tag">${esc(x.name)}</span>`).join('')}</div>` : ''}
+        <div class="b-actions">
+          <button class="btn tiny primary" data-gs-action="solve" data-id="${esc(t.id)}">${icon('play')}生成达标方案</button>
+          <button class="btn tiny ghost" data-gs-action="load" data-id="${esc(t.id)}">${icon('swap')}编辑器打开</button>
+        </div>
+      </div>`;
+    }).join('');
+  }
+
+  function currentGunsmithPayload(extra) {
+    const p = Object.assign({}, extra || {});
+    if (S.gunsmithTask) p.taskId = S.gunsmithTask.id;
+    else if (S.gunsmithCustom) { p.weaponTpl = S.gunsmithCustom.weaponTpl; p.constraints = S.gunsmithCustom.constraints; }
+    else return null;
+    return p;
+  }
+
+  function renderGunsmithBox() {
+    const el = $('gunsmithBox');
+    if (!el) return;
+    const active = S.gunsmithTask || S.gunsmithCustom;
+    el.classList.toggle('hidden', !active);
+    if (!active) { el.innerHTML = ''; return; }
+    const title = S.gunsmithTask
+      ? (S.gunsmithTask.questName + (S.gunsmithTask.variantLabel ? ' · ' + S.gunsmithTask.variantLabel : '') + ' · ' + S.gunsmithTask.weaponName)
+      : ('自定义条件 · ' + (S.gunsmithCustom.weaponName || S.gunsmithCustom.weaponTpl));
+    const notes = [];
+    if (S.gunsmithTask && S.gunsmithTask.notes && S.gunsmithTask.notes.length) notes.push(...S.gunsmithTask.notes);
+    const checks = (S.gunsmithCheck && S.gunsmithCheck.checks) || (S.gunsmithSolution && S.gunsmithSolution.checks) || [];
+    const passCount = checks.filter((c) => c.pass).length;
+    const allPass = checks.length > 0 && passCount === checks.length;
+    const sol = S.gunsmithSolution;
+    const rows = checks.map((c) => {
+      const gapText = c.pass ? '通过' : ('差 ' + num(c.gap, c.key === 'weight' ? 3 : 1));
+      return `
+      <div class="gs-row ${c.pass ? 'ok' : 'bad'}">
+        <span class="gs-state">${icon(c.pass ? 'save' : 'warn')}</span>
+        <span class="gs-text">${esc(c.display)}</span>
+        <span class="gs-gap">${esc(gapText)}</span>
+      </div>`;
+    }).join('');
+    el.innerHTML = `
+      <div class="gs-head">
+        <div>
+          <div class="eyebrow">枪匠任务约束 · 任务口径：基础数值（不含技能）</div>
+          <h3>${esc(title)}</h3>
+        </div>
+        <div class="gs-head-actions">
+          <button class="btn tiny ghost" data-gs-box-action="exit">退出任务</button>
+        </div>
+      </div>
+      <div class="gs-sub">已满足 ${passCount}/${checks.length} 项${sol ? ` · 方案评分余量 ${num(sol.margin, 2)}${sol.folded ? ' · 折叠' : ''}` : ''}</div>
+      <div class="gs-checks">${rows || '<div class="side-empty">正在校验当前配件…</div>'}</div>
+      ${notes.length || (sol && sol.conflicts > 0) ? `<div class="gs-notes">${notes.map((n) => `<div>${icon('info')}${esc(n)}</div>`).join('')}${sol && sol.conflicts > 0 ? `<div>${icon('warn')}当前方案仍有 ${sol.conflicts} 处配件冲突，请在槽位中手动更换冲突配件。</div>` : ''}</div>` : ''}
+      <div class="gs-actions">
+        <button class="btn primary" id="gunsmithSolveBtn" data-gs-box-action="solve" ${S.gunsmithBusy ? 'disabled' : ''}>${icon('play')}${S.gunsmithBusy ? '求解中…' : '生成达标方案'}</button>
+        <span class="gs-hint">${allPass ? '当前配件已满足全部条件，可直接保存。' : '未通过项按差值显示；不可行时返回最接近的方案。'}</span>
+      </div>`;
+  }
+
+  async function setGunsmithTask(task) {
+    S.gunsmithTask = task;
+    S.gunsmithCustom = null;
+    S.gunsmithSolution = null;
+    S.gunsmithCheck = null;
+    renderGunsmith();
+    renderGunsmithBox();
+    await refreshGunsmithCheck();
+  }
+
+  async function refreshGunsmithCheck() {
+    if (!S.tree || !(S.gunsmithTask || S.gunsmithCustom)) return;
+    const payload = currentGunsmithPayload({ tree: S.tree });
+    if (!payload) return;
+    const seq = ++S.gunsmithSeq;
+    try {
+      const res = await api('/gunsmith/check', { method: 'POST', body: JSON.stringify(payload) });
+      if (seq !== S.gunsmithSeq) return;
+      S.gunsmithCheck = res;
+      renderGunsmithBox();
+    } catch (e) {
+      if (seq !== S.gunsmithSeq) return;
+      // Weapon tree may be struct-incomplete while editing; keep the last check quietly.
+    }
+  }
+
+  async function solveGunsmith() {
+    if (S.gunsmithBusy) return;
+    const payload = currentGunsmithPayload({ profileId: S.profileId });
+    if (!payload) { toast('请先打开一把武器或选择枪匠任务', true); return; }
+    S.gunsmithBusy = true;
+    renderGunsmithBox();
+    try {
+      const res = await api('/gunsmith/solve', { method: 'POST', body: JSON.stringify(payload) });
+      if (res.error) { toast(res.error, true); return; }
+      const sol = res.solution;
+      if (!sol) { toast('没有找到方案', true); return; }
+      S.tree = clone(sol.tree);
+      S.options = optionsFromTree(sol.tree);
+      S.proposals = [];
+      S.selectedProposal = -1;
+      S.editingId = null;
+      S.activePresetId = null;
+      S.loadedReadOnly = false;
+      S.name = sol.suggestedName || '';
+      S.nameTouched = false;
+      S.gunsmithSolution = sol;
+      S.gunsmithCheck = { feasible: sol.feasible, checks: sol.checks };
+      syncOptionControls();
+      renderWeaponList();
+      renderSlotTree();
+      renderProposals();
+      renderSaveBox();
+      renderGunsmithBox();
+      switchTab('plans');
+      await evaluateNow();
+      if (sol.feasible) toast('已生成满足全部条件的方案');
+      else toast('已生成最接近方案，仍有 ' + sol.violations + ' 项未满足', true);
+    } catch (e) {
+      toast(e.message, true);
+    } finally {
+      S.gunsmithBusy = false;
+      renderGunsmithBox();
+    }
+  }
+
+  function exitGunsmith() {
+    S.gunsmithTask = null;
+    S.gunsmithCustom = null;
+    S.gunsmithCheck = null;
+    S.gunsmithSolution = null;
+    renderGunsmith();
+    renderGunsmithBox();
+  }
+
+  function readCustomConstraints() {
+    const numOrNull = (id) => {
+      const v = $(id).value.trim();
+      if (v === '') return null;
+      const n = Number(v);
+      return Number.isFinite(n) ? n : null;
+    };
+    const c = {};
+    const set = (key, val) => { if (val != null) c[key] = val; };
+    set('ergoMin', numOrNull('cgErgo'));
+    set('recoilTotalMax', numOrNull('cgRecoil'));
+    set('weightMax', numOrNull('cgWeight'));
+    set('magCapMin', numOrNull('cgMagMin'));
+    set('magCapMax', numOrNull('cgMagMax'));
+    set('widthMin', numOrNull('cgWidthMin'));
+    set('widthMax', numOrNull('cgWidthMax'));
+    set('heightMin', numOrNull('cgHeightMin'));
+    set('heightMax', numOrNull('cgHeightMax'));
+    const cats = [];
+    for (const id of ['cgCatSilencer', 'cgCatTactical', 'cgCatForegrip']) {
+      if ($(id).checked) cats.push($(id).value);
+    }
+    if (cats.length) c.requiredCategories = cats;
+    if (S.customReqItems.length) c.requiredItems = S.customReqItems.slice();
+    return c;
+  }
+
+  async function solveCustom() {
+    if (!S.selectedTpl || !S.detail) { toast('请先在左侧或任务列表中打开一把武器', true); return; }
+    if (!S.tree) { S.tree = clone(S.detail.baseline); }
+    const c = readCustomConstraints();
+    if (!Object.keys(c).length) { toast('至少填写或勾选一项条件', true); return; }
+    S.gunsmithTask = null;
+    S.gunsmithCustom = { weaponTpl: S.selectedTpl, weaponName: S.detail.weapon.name, constraints: c };
+    S.gunsmithSolution = null;
+    S.gunsmithCheck = null;
+    renderGunsmithBox();
+    await solveGunsmith();
+  }
+
+  function renderCgItemResults() {
+    const box = $('cgItemResults');
+    if (!box) return;
+    if (!S.detail) { box.innerHTML = '<div class="side-empty">先打开一把武器，再搜索可用配件。</div>'; return; }
+    const q = (S.cgSearch || '').toLowerCase();
+    if (!q) { box.innerHTML = ''; return; }
+    const list = (S.detail.items || []).filter((it) => !it.classKey && !S.customReqItems.includes(it.tpl) &&
+      ((it.name + ' ' + (it.shortName || '') + ' ' + it.tpl).toLowerCase().includes(q))).slice(0, 20);
+    box.innerHTML = list.length ? list.map((it) => `<button class="part-card" data-cg-item="${esc(it.tpl)}"><span class="p-name">${esc(it.name)}</span></button>`).join('')
+      : '<div class="side-empty">没有匹配的可用配件。</div>';
+  }
+
+  function renderCgSelected() {
+    const el = $('cgItemSelected');
+    if (!el) return;
+    const items = {};
+    for (const it of ((S.detail && S.detail.items) || [])) items[it.tpl] = it;
+    el.innerHTML = S.customReqItems.map((tpl) => `<button class="chip active" data-cg-remove="${esc(tpl)}" title="点击移除">${esc((items[tpl] && items[tpl].name) || tpl)} ×</button>`).join('');
   }
 
   // ---------- save / builds ----------
@@ -947,7 +1235,7 @@
   function switchTab(name) {
     S.activeTab = name;
     document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
-    ['plans', 'parts', 'builds'].forEach((k) => $('tab-' + k).classList.toggle('hidden', k !== name));
+    ['plans', 'parts', 'builds', 'gunsmith'].forEach((k) => $('tab-' + k).classList.toggle('hidden', k !== name));
   }
 
   function resetTree(tree, options) {
@@ -1033,6 +1321,44 @@
     $('pickerClearBtn').addEventListener('click', () => applyPart(null));
     $('refreshBuildsBtn').addEventListener('click', loadBuilds);
     $('buildList').addEventListener('click', onBuildAction);
+    $('refreshGunsmithBtn').addEventListener('click', loadGunsmithTasks);
+    $('gunsmithSearch').addEventListener('input', (e) => { S.gunsmithSearch = e.target.value.trim(); renderGunsmith(); });
+    $('gunsmithList').addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-gs-action]'); if (!btn) return;
+      const task = S.gunsmithTasks.find((t) => t.id === btn.dataset.id);
+      if (!task) return;
+      if (btn.dataset.gsAction === 'load') {
+        await openWeapon(task.weaponTpl);
+        await setGunsmithTask(task);
+        toast('已打开任务武器：' + task.weaponName);
+      } else if (btn.dataset.gsAction === 'solve') {
+        await openWeapon(task.weaponTpl);
+        await setGunsmithTask(task);
+        await solveGunsmith();
+      }
+    });
+    $('gunsmithBox').addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-gs-box-action]'); if (!btn) return;
+      if (btn.dataset.gsBoxAction === 'exit') exitGunsmith();
+      else if (btn.dataset.gsBoxAction === 'solve') await solveGunsmith();
+    });
+    $('cgSolveBtn').addEventListener('click', solveCustom);
+    $('cgItemSearch').addEventListener('input', (e) => { S.cgSearch = e.target.value.trim(); renderCgItemResults(); });
+    $('cgItemResults').addEventListener('click', (e) => {
+      const card = e.target.closest('[data-cg-item]'); if (!card) return;
+      const tpl = card.dataset.cgItem;
+      if (!S.customReqItems.includes(tpl)) S.customReqItems.push(tpl);
+      S.cgSearch = '';
+      $('cgItemSearch').value = '';
+      renderCgSelected();
+      renderCgItemResults();
+    });
+    $('cgItemSelected').addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-cg-remove]'); if (!chip) return;
+      S.customReqItems = S.customReqItems.filter((x) => x !== chip.dataset.cgRemove);
+      renderCgSelected();
+      renderCgItemResults();
+    });
     if ($('buildSearch')) $('buildSearch').addEventListener('input', (e) => { S.buildSearch = e.target.value.trim(); renderBuilds(); });
     document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => switchTab(b.dataset.tab)));
     $('modalClose').addEventListener('click', () => $('modal').classList.add('hidden'));

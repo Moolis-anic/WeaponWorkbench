@@ -18,6 +18,16 @@ namespace WeaponWorkbench
         public Dictionary<string, string> FactoryFireModes { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> FactoryFoldable { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> KnownSilencerCategories { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // 0.0.3-beta: item tpl -> whether its slot subtree can reach a silencer (includes the item itself).
+        public Dictionary<string, bool> ReachesSilencer { get; } = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        // 0.0.3-beta: item tpl -> bitmask of OptionalKind slots reachable in its subtree (non-required slots with candidates).
+        public Dictionary<string, int> OptionalReachMask { get; } = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        // 0.0.3-beta: per optional kind, whether an item can reach a direct slot of that kind without
+        // traversing other optional slot kinds (e.g. no mod_tactical detour for a bipod).
+        // 0.0.4-alpha: WeaponAssembly tasks parsed from TemplateTable.Quests.
+        public List<GunsmithTask> GunsmithTasks { get; } = new List<GunsmithTask>();
+        public Dictionary<string, bool>[] StrictOptionalReach { get; } =
+            Enumerable.Range(0, 6).Select(_ => new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase)).ToArray();
     }
 
     public sealed class ValidationResult
@@ -25,8 +35,18 @@ namespace WeaponWorkbench
         public List<string> Errors { get; } = new List<string>();
         public List<string> MissingRequired { get; } = new List<string>();
         public List<string> OptionalViolations { get; } = new List<string>();
-        public List<string> SuppressorViolations { get; } = new List<string>();
+        // 0.0.4-alpha: conflict errors are kept in Errors (UI) and mirrored here so task solving can treat
+        // them as soft violations while searching instead of rejecting the whole state.
+        public List<string> ConflictErrors { get; } = new List<string>();
         public bool StructurallyValid => Errors.Count == 0 && MissingRequired.Count == 0;
+    }
+
+    /// <summary>0.0.3-beta: distinguishes "must use a silencer" from "no complete build exists at all".</summary>
+    public enum SilencerRequirement
+    {
+        None,
+        Forced,
+        Unsolvable
     }
 
     public sealed class SlotRef
@@ -56,7 +76,7 @@ namespace WeaponWorkbench
             var result = new StatsDto();
             if (tree == null || !cat.Items.TryGetValue(tree.Tpl ?? "", out var root)) return result;
 
-            double weight = 0, ergoSum = 0, recoilMod = 0, recoilModFolded = 0, accuracy = 0, velocityMod = root.Velocity;
+            double weight = 0, ergoSum = 0, recoilMod = 0, recoilModFolded = 0, accuracy = 0, velocityMod = root.Velocity, loudness = 0;
             double barrelCoi = 0;
             bool hasBarrelCoi = false;
 
@@ -65,6 +85,7 @@ namespace WeaponWorkbench
                 if (node == null || !cat.Items.TryGetValue(node.Tpl ?? "", out var item)) return;
                 weight += Math.Max(0, item.Weight);
                 ergoSum += item.Ergo;
+                loudness += item.Loudness;
                 if (depth > 0)
                 {
                     recoilMod += item.Recoil;
@@ -103,6 +124,13 @@ namespace WeaponWorkbench
             result.MoaValid = coi > 0;
             result.Rpm = root.Rpm;
             result.Velocity = root.InitialSpeed > 0 ? Math.Round(Math.Max(0, root.InitialSpeed * (1.0 + velocityMod / 100.0)), 0) : 0;
+            result.Loudness = Math.Round(loudness, 0);
+            result.RecoilTotal = Math.Round(result.Vertical + result.Horizontal, 2);
+            result.Folded = tree.Folded && root.FactoryFoldable;
+            result.MagCapacity = MagCapacityOf(cat, tree);
+            var fp = Footprint(cat, tree);
+            result.Width = fp.Width;
+            result.Height = fp.Height;
 
             result.BaseErgo = Math.Round(baseErgo, 2);
             result.ProfErgoBonus = Math.Round(profErgoBonus, 2);
@@ -177,53 +205,226 @@ namespace WeaponWorkbench
         }
 
         /// <summary>
-        /// 0.0.3-alpha: true when a required slot only accepts silencers (VSS / AS VAL / Kedr-B integral muzzle).
-        /// Such silencers are structural parts and stay allowed even when the optional suppressor switch is off.
+        /// 0.0.3-beta: valid attachment candidates of a slot (excludes weapons, suspicious mods and excluded tpls).
         /// </summary>
-        public static bool IsForcedSilencerSlot(WorkbenchCatalog cat, SlotDef slot)
+        public static List<CatalogItem> SlotCandidates(WorkbenchCatalog cat, SlotDef slot)
         {
-            if (cat == null || slot == null || !slot.Required) return false;
-            bool any = false;
+            var list = new List<CatalogItem>();
+            if (cat == null || slot == null) return list;
             foreach (var tpl in slot.Allowed)
             {
                 if (string.IsNullOrEmpty(tpl) || slot.Excluded.Contains(tpl)) continue;
                 if (!cat.Items.TryGetValue(tpl, out var item)) continue;
                 if (item.ClassKey.Length > 0 || item.Suspicious) continue;
-                any = true;
-                if (!item.IsSilencer) return false;
+                list.Add(item);
             }
-            return any;
+            return list;
         }
 
-        /// <summary>True when no complete build of this weapon exists without a silencer (integral suppressed weapons).</summary>
-        public static bool RequiresSilencer(WorkbenchCatalog cat, string weaponTpl)
+        /// <summary>True when a required slot only accepts silencers (VSS / AS VAL / Kedr-B integral muzzle).</summary>
+        public static bool IsForcedSilencerSlot(WorkbenchCatalog cat, SlotDef slot)
         {
-            if (cat == null || !cat.Items.TryGetValue(weaponTpl ?? "", out var root)) return false;
-            return RequiresSilencerNode(cat, root, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+            if (cat == null || slot == null || !slot.Required) return false;
+            var candidates = SlotCandidates(cat, slot);
+            return candidates.Count > 0 && candidates.All(c => c.IsSilencer);
         }
 
-        private static bool RequiresSilencerNode(WorkbenchCatalog cat, CatalogItem item, HashSet<string> seen)
+        /// <summary>
+        /// 0.0.3-beta tri-state: None = can complete without a silencer; Forced = every complete build needs one;
+        /// Unsolvable = a required slot has no completable candidate (must NOT be presented as "forced silencer").
+        /// </summary>
+        public static SilencerRequirement SilencerRequirementFor(WorkbenchCatalog cat, string weaponTpl)
         {
-            if (item == null || !seen.Add(item.Tpl)) return false;
+            if (cat == null || !cat.Items.TryGetValue(weaponTpl ?? "", out var root)) return SilencerRequirement.None;
+            return SilencerNeedNode(cat, root, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        }
+
+        private static SilencerRequirement SilencerNeedNode(WorkbenchCatalog cat, CatalogItem item, HashSet<string> seen)
+        {
+            if (item == null || !seen.Add(item.Tpl)) return SilencerRequirement.None;
+            bool needsSilencer = false;
             foreach (var slot in item.Slots)
             {
                 if (!slot.Required) continue;
-                bool anyCandidate = false;
-                bool anyNonSilencerCompletable = false;
-                foreach (var tpl in slot.Allowed)
+                var candidates = SlotCandidates(cat, slot);
+                if (candidates.Count == 0) return SilencerRequirement.Unsolvable;
+                bool anyNone = false, anyForced = false, anyUsable = false;
+                foreach (var child in candidates)
                 {
-                    if (string.IsNullOrEmpty(tpl) || slot.Excluded.Contains(tpl)) continue;
-                    if (!cat.Items.TryGetValue(tpl, out var child)) continue;
-                    if (child.ClassKey.Length > 0 || child.Suspicious) continue;
-                    anyCandidate = true;
-                    if (child.IsSilencer) continue;
-                    if (!RequiresSilencerNode(cat, child, new HashSet<string>(seen, StringComparer.OrdinalIgnoreCase)))
+                    if (child.IsSilencer) { anyUsable = true; anyForced = true; continue; }
+                    var need = SilencerNeedNode(cat, child, new HashSet<string>(seen, StringComparer.OrdinalIgnoreCase));
+                    if (need == SilencerRequirement.Unsolvable) continue;
+                    anyUsable = true;
+                    if (need == SilencerRequirement.None) { anyNone = true; break; }
+                    anyForced = true;
+                }
+                if (!anyUsable) return SilencerRequirement.Unsolvable;
+                if (!anyNone)
+                {
+                    if (anyForced) needsSilencer = true;
+                    else return SilencerRequirement.Unsolvable;
+                }
+            }
+            return needsSilencer ? SilencerRequirement.Forced : SilencerRequirement.None;
+        }
+
+        /// <summary>0.0.3-beta: precompute item -> whether its slot subtree can reach a silencer (any depth).</summary>
+        public static void BuildSilencerReachability(WorkbenchCatalog cat)
+        {
+            if (cat == null) return;
+            cat.ReachesSilencer.Clear();
+            cat.OptionalReachMask.Clear();
+            for (int k = 0; k < cat.StrictOptionalReach.Length; k++) cat.StrictOptionalReach[k].Clear();
+            foreach (var tpl in cat.Items.Keys)
+            {
+                ComputeReachSilencer(cat, tpl, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+                ComputeOptionalMask(cat, tpl, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+            }
+            for (int k = 1; k <= 5; k++)
+            {
+                var kind = (OptionalKind)k;
+                foreach (var tpl in cat.Items.Keys)
+                    ComputeStrictOptionalReach(cat, tpl, kind, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+            }
+        }
+
+        private static bool ComputeStrictOptionalReach(WorkbenchCatalog cat, string tpl, OptionalKind target, HashSet<string> visiting)
+        {
+            if (string.IsNullOrEmpty(tpl) || !cat.Items.TryGetValue(tpl, out var item)) return false;
+            var cache = cat.StrictOptionalReach[(int)target];
+            if (cache.TryGetValue(tpl, out var cached)) return cached;
+            if (!visiting.Add(tpl)) return false;
+            bool found = false;
+            foreach (var slot in item.Slots)
+            {
+                var kind = OptionalSlots.Classify(slot.Name);
+                if (!slot.Required && kind == target && SlotCandidates(cat, slot).Count > 0) { found = true; break; }
+                if (kind != OptionalKind.None && kind != target) continue;
+                foreach (var child in SlotCandidates(cat, slot))
+                {
+                    if (ComputeStrictOptionalReach(cat, child.Tpl, target, visiting)) { found = true; break; }
+                }
+                if (found) break;
+            }
+            visiting.Remove(tpl);
+            cache[tpl] = found;
+            return found;
+        }
+
+        public static bool CanReachStrictOptional(WorkbenchCatalog cat, string tpl, OptionalKind kind)
+        {
+            if (cat == null || string.IsNullOrEmpty(tpl) || kind == OptionalKind.None) return false;
+            var cache = cat.StrictOptionalReach[(int)kind];
+            if (cache.TryGetValue(tpl, out var cached)) return cached;
+            return ComputeStrictOptionalReach(cat, tpl, kind, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        }
+
+        public static bool CanSlotProvideStrictOptional(WorkbenchCatalog cat, SlotDef slot, OptionalKind kind)
+        {
+            if (cat == null || slot == null || kind == OptionalKind.None) return false;
+            foreach (var child in SlotCandidates(cat, slot))
+            {
+                if (CanReachStrictOptional(cat, child.Tpl, kind)) return true;
+            }
+            return false;
+        }
+
+        private static int ComputeOptionalMask(WorkbenchCatalog cat, string tpl, HashSet<string> visiting)
+        {
+            if (string.IsNullOrEmpty(tpl) || !cat.Items.TryGetValue(tpl, out var item)) return 0;
+            if (cat.OptionalReachMask.TryGetValue(tpl, out var cached)) return cached;
+            if (!visiting.Add(tpl)) return 0;
+            int mask = 0;
+            foreach (var slot in item.Slots)
+            {
+                var kind = OptionalSlots.Classify(slot.Name);
+                if (!slot.Required && kind != OptionalKind.None && SlotCandidates(cat, slot).Count > 0)
+                    mask |= 1 << (int)kind;
+                foreach (var child in SlotCandidates(cat, slot))
+                    mask |= ComputeOptionalMask(cat, child.Tpl, visiting);
+            }
+            visiting.Remove(tpl);
+            cat.OptionalReachMask[tpl] = mask;
+            return mask;
+        }
+
+        public static bool CanReachOptional(WorkbenchCatalog cat, string tpl, OptionalKind kind)
+        {
+            if (cat == null || string.IsNullOrEmpty(tpl) || kind == OptionalKind.None) return false;
+            int bit = 1 << (int)kind;
+            if (cat.OptionalReachMask.TryGetValue(tpl, out var mask)) return (mask & bit) != 0;
+            mask = ComputeOptionalMask(cat, tpl, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+            return (mask & bit) != 0;
+        }
+
+        public static bool CanSlotReachOptional(WorkbenchCatalog cat, SlotDef slot, OptionalKind kind)
+        {
+            if (cat == null || slot == null || kind == OptionalKind.None) return false;
+            if (!slot.Required && OptionalSlots.Classify(slot.Name) == kind && SlotCandidates(cat, slot).Count > 0) return true;
+            foreach (var child in SlotCandidates(cat, slot))
+            {
+                if (CanReachOptional(cat, child.Tpl, kind)) return true;
+            }
+            return false;
+        }
+
+        private static bool ComputeReachSilencer(WorkbenchCatalog cat, string tpl, HashSet<string> visiting)
+        {
+            if (string.IsNullOrEmpty(tpl) || !cat.Items.TryGetValue(tpl, out var item)) return false;
+            if (cat.ReachesSilencer.TryGetValue(tpl, out var cached)) return cached;
+            if (item.IsSilencer) { cat.ReachesSilencer[tpl] = true; return true; }
+            if (!visiting.Add(tpl)) return false;
+            bool found = false;
+            foreach (var slot in item.Slots)
+            {
+                foreach (var child in SlotCandidates(cat, slot))
+                {
+                    if (child.IsSilencer || ComputeReachSilencer(cat, child.Tpl, visiting)) { found = true; break; }
+                }
+                if (found) break;
+            }
+            visiting.Remove(tpl);
+            cat.ReachesSilencer[tpl] = found;
+            return found;
+        }
+
+        public static bool CanReachSilencer(WorkbenchCatalog cat, string tpl)
+        {
+            if (cat == null || string.IsNullOrEmpty(tpl)) return false;
+            if (cat.ReachesSilencer.TryGetValue(tpl, out var cached)) return cached;
+            return ComputeReachSilencer(cat, tpl, new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        }
+
+        public static bool CanSlotReachSilencer(WorkbenchCatalog cat, SlotDef slot)
+        {
+            if (cat == null || slot == null) return false;
+            foreach (var child in SlotCandidates(cat, slot))
+            {
+                if (CanReachSilencer(cat, child.Tpl)) return true;
+            }
+            return false;
+        }
+
+        /// <summary>0.0.3-beta: true when the weapon has a reachable non-required slot for this optional kind.</summary>
+        public static bool OptionalAvailable(WorkbenchCatalog cat, string weaponTpl, OptionalKind kind)
+        {
+            if (cat == null || string.IsNullOrEmpty(weaponTpl) || !cat.Items.ContainsKey(weaponTpl)) return false;
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var queue = new Queue<string>();
+            seen.Add(weaponTpl); queue.Enqueue(weaponTpl);
+            while (queue.Count > 0)
+            {
+                var cur = queue.Dequeue();
+                if (!cat.Items.TryGetValue(cur, out var item)) continue;
+                foreach (var slot in item.Slots)
+                {
+                    if (!slot.Required && OptionalSlots.Classify(slot.Name) == kind && SlotCandidates(cat, slot).Count > 0) return true;
+                    foreach (var allowed in slot.Allowed)
                     {
-                        anyNonSilencerCompletable = true;
-                        break;
+                        if (!cat.Items.ContainsKey(allowed) || !seen.Add(allowed)) continue;
+                        queue.Enqueue(allowed);
                     }
                 }
-                if (!anyCandidate || !anyNonSilencerCompletable) return true;
             }
             return false;
         }
@@ -309,8 +510,7 @@ namespace WeaponWorkbench
                 if (slot == null) continue;
                 var kind = OptionalSlots.Classify(slot.Name);
                 if (kind != OptionalKind.None && !slot.Required && !options.IsEnabled(kind)) continue;
-                if (!options.Suppressor && cat.Items.TryGetValue(kv.Value.Tpl ?? "", out var childItem) && childItem.IsSilencer && !IsForcedSilencerSlot(cat, slot)) continue;
-                // If an adapter leads only to a silencer and suppressor is off, the adapter is harmless; keep it only when it exists.
+                // 0.0.3-beta: silencers are allowed even when the suppressor switch is off (not required, but permitted).
                 copy.Mods[kv.Key] = StripOptional(cat, kv.Value, options);
             }
             return copy;
@@ -332,8 +532,6 @@ namespace WeaponWorkbench
                 if (allNodes.Count > 255) { result.Errors.Add("配件数量超过 255 上限"); return; }
                 if (!cat.Items.TryGetValue(node.Tpl ?? "", out var item)) { result.Errors.Add("物品不存在：" + node.Tpl); return; }
                 if (!isRoot && item.ClassKey.Length > 0) { result.Errors.Add("配件槽位中出现了武器：" + item.Name); }
-                bool forcedSilencer = parentSlot != null && IsForcedSilencerSlot(cat, parentSlot);
-                if (enforceOptionalPolicy && !options.Suppressor && item.IsSilencer && !forcedSilencer) result.SuppressorViolations.Add("未开启消音器，却安装了：" + item.Name);
 
                 foreach (var kv in node.Mods)
                 {
@@ -345,7 +543,17 @@ namespace WeaponWorkbench
                     if (slot.Excluded.Contains(child.Tpl)) result.Errors.Add(item.Name + " 的槽位 " + kv.Key + " 排除了 " + (cat.Items.TryGetValue(child.Tpl, out var ce) ? ce.Name : child.Tpl));
                     var kind = OptionalSlots.Classify(slot.Name);
                     if (enforceOptionalPolicy && kind != OptionalKind.None && !slot.Required && !options.IsEnabled(kind))
-                        result.OptionalViolations.Add("未开启可选件：" + item.Name + " / " + slot.Name);
+                    {
+                        // 0.0.3-beta: allow an adapter/mount sitting in a disabled optional slot (e.g. a bipod
+                        // adapter on a tactical rail) when it is needed to satisfy an enabled optional goal.
+                        bool neededForGoal = false;
+                        foreach (var enabledKind in OptionalSlots.All)
+                        {
+                            if (!options.IsEnabled(enabledKind)) continue;
+                            if (CanReachOptional(cat, child.Tpl, enabledKind)) { neededForGoal = true; break; }
+                        }
+                        if (!neededForGoal) result.OptionalViolations.Add("未开启可选件：" + item.Name + " / " + slot.Name);
+                    }
                     Visit(child, false, slot);
                 }
                 foreach (var slot in item.Slots)
@@ -361,7 +569,7 @@ namespace WeaponWorkbench
                 foreach (var kind in OptionalSlots.All)
                 {
                     if (!options.IsEnabled(kind)) continue;
-                    if (!HasOptional(tree, kind)) result.OptionalViolations.Add("已开启可选件但未安装：" + kind);
+                    if (!HasOptional(cat, tree, kind)) result.OptionalViolations.Add("已开启可选件但未安装：" + kind);
                 }
             }
 
@@ -373,7 +581,11 @@ namespace WeaponWorkbench
                 {
                     if (!cat.Items.TryGetValue(allNodes[j].Tpl ?? "", out var b)) continue;
                     if (a.Conflicts.Contains(b.Tpl) || b.Conflicts.Contains(a.Tpl))
-                        result.Errors.Add("配件冲突：" + a.Name + " × " + b.Name);
+                    {
+                        var msg = "配件冲突：" + a.Name + " × " + b.Name;
+                        result.Errors.Add(msg);
+                        result.ConflictErrors.Add(msg);
+                    }
                 }
             }
             return result;
@@ -381,13 +593,23 @@ namespace WeaponWorkbench
 
         public static bool HasOptional(BuildNode tree, OptionalKind kind)
         {
+            return HasOptional(null, tree, kind);
+        }
+
+        public static bool HasOptional(WorkbenchCatalog cat, BuildNode tree, OptionalKind kind)
+        {
             bool found = false;
             void Visit(BuildNode node)
             {
                 if (node == null) return;
                 foreach (var kv in node.Mods)
                 {
-                    if (OptionalSlots.Classify(kv.Key) == kind) found = true;
+                    if (OptionalSlots.Classify(kv.Key) == kind && kv.Value != null)
+                    {
+                        // 0.0.3-beta: a bipod adapter/mount alone is not a bipod; require the terminal item.
+                        bool terminal = kind != OptionalKind.Bipod || cat == null || !CanReachStrictOptional(cat, kv.Value.Tpl, kind);
+                        if (terminal) found = true;
+                    }
                     Visit(kv.Value);
                 }
             }
@@ -408,10 +630,91 @@ namespace WeaponWorkbench
                     tpl = item.Tpl, name = item.Name, shortName = item.ShortName,
                     weight = item.Weight, ergo = item.Ergo, recoil = item.Recoil,
                     accuracy = item.Accuracy, coi = item.Coi, velocity = item.Velocity,
-                    silencer = item.IsSilencer
+                    loudness = item.Loudness, silencer = item.IsSilencer
                 });
             });
             return list;
+        }
+
+        /// <summary>
+        /// 0.0.4-alpha: inventory footprint. Root width/height plus the largest extension on each side
+        /// (mods extend a side by their ExtraSize*, they do not stack). Folded weapons ignore the FoldedSlot subtree.
+        /// </summary>
+        public static (double Width, double Height) Footprint(WorkbenchCatalog cat, BuildNode tree)
+        {
+            if (cat == null || tree == null || !cat.Items.TryGetValue(tree.Tpl ?? "", out var root)) return (0, 0);
+            double w = root.Width > 0 ? root.Width : 1, h = root.Height > 0 ? root.Height : 1;
+            double left = 0, right = 0, up = 0, down = 0;
+            var folded = tree.Folded && root.FactoryFoldable;
+            void Visit(BuildNode node, string slotName, int depth)
+            {
+                if (node == null || !cat.Items.TryGetValue(node.Tpl ?? "", out var item)) return;
+                if (depth > 0)
+                {
+                    if (folded && !string.IsNullOrEmpty(root.FoldedSlot) && string.Equals(slotName, root.FoldedSlot, StringComparison.OrdinalIgnoreCase)) return;
+                    left = Math.Max(left, item.ExtraSizeLeft);
+                    right = Math.Max(right, item.ExtraSizeRight);
+                    up = Math.Max(up, item.ExtraSizeUp);
+                    down = Math.Max(down, item.ExtraSizeDown);
+                }
+                foreach (var kv in node.Mods) Visit(kv.Value, kv.Key, depth + 1);
+            }
+            Visit(tree, null, 0);
+            return (w + left + right, h + up + down);
+        }
+
+        /// <summary>Capacity of the installed mod_magazine item (0 when none).</summary>
+        public static int MagCapacityOf(WorkbenchCatalog cat, BuildNode tree)
+        {
+            int cap = 0;
+            void Visit(BuildNode node, string slotName)
+            {
+                if (node == null) return;
+                if (!string.IsNullOrEmpty(slotName) && slotName.StartsWith("mod_magazine", StringComparison.OrdinalIgnoreCase) &&
+                    cat.Items.TryGetValue(node.Tpl ?? "", out var mag))
+                    cap = Math.Max(cap, mag.MagCapacity);
+                foreach (var kv in node.Mods) Visit(kv.Value, kv.Key);
+            }
+            Visit(tree, null);
+            return cap;
+        }
+
+        /// <summary>True when an installed attachment (depth &gt; 0) equals tpl.</summary>
+        public static bool HasItem(BuildNode tree, string tpl)
+        {
+            bool found = false;
+            void Visit(BuildNode node, int depth)
+            {
+                if (node == null || found) return;
+                if (depth > 0 && string.Equals(node.Tpl, tpl, StringComparison.OrdinalIgnoreCase)) { found = true; return; }
+                foreach (var kv in node.Mods) Visit(kv.Value, depth + 1);
+            }
+            Visit(tree, 0);
+            return found;
+        }
+
+        /// <summary>True when an installed attachment belongs to the category (parent chain contains catTpl).</summary>
+        public static bool HasCategory(WorkbenchCatalog cat, BuildNode tree, string catTpl)
+        {
+            bool found = false;
+            void Visit(BuildNode node, int depth)
+            {
+                if (node == null || found) return;
+                if (depth > 0 && cat.Items.TryGetValue(node.Tpl ?? "", out var item) &&
+                    (string.Equals(item.Tpl, catTpl, StringComparison.OrdinalIgnoreCase) || item.Ancestors.Contains(catTpl)))
+                {
+                    found = true; return;
+                }
+                foreach (var kv in node.Mods) Visit(kv.Value, depth + 1);
+            }
+            Visit(tree, 0);
+            return found;
+        }
+
+        public static bool IsCategoryItem(WorkbenchCatalog cat, string tpl, string catTpl)
+        {
+            return cat != null && cat.Items.TryGetValue(tpl ?? "", out var item) &&
+                   (string.Equals(item.Tpl, catTpl, StringComparison.OrdinalIgnoreCase) || item.Ancestors.Contains(catTpl));
         }
 
         public static string SanitizeWeaponName(string raw)

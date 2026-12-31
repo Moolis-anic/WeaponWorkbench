@@ -40,6 +40,7 @@ namespace WeaponWorkbench
         public double Rpm { get; set; }
         public double Velocity { get; set; }
         public double InitialSpeed { get; set; }
+        public double Loudness { get; set; }
         public string DefaultAmmo { get; set; } = "";
         public List<string> FireModes { get; set; } = new List<string>();
         public bool IsSilencer { get; set; }
@@ -48,6 +49,20 @@ namespace WeaponWorkbench
         public HashSet<string> Conflicts { get; set; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public string FactoryFireMode { get; set; } = "single";
         public bool FactoryFoldable { get; set; }
+
+        // 0.0.4-alpha: parent-chain tpls (for WeaponAssembly hasItemFromCategory) and inventory data.
+        public HashSet<string> Ancestors { get; set; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public int MagCapacity { get; set; }
+        public double Width { get; set; }
+        public double Height { get; set; }
+        public double ExtraSizeLeft { get; set; }
+        public double ExtraSizeRight { get; set; }
+        public double ExtraSizeUp { get; set; }
+        public double ExtraSizeDown { get; set; }
+        public bool ExtraSizeForceAdd { get; set; }
+        public string FoldedSlot { get; set; } = "";
+        public bool Foldable { get; set; }
+        public double SizeReduceRight { get; set; }
 
         public SlotDef FindSlot(string name)
         {
@@ -87,6 +102,14 @@ namespace WeaponWorkbench
         public bool MoaValid { get; set; }
         public double Rpm { get; set; }
         public double Velocity { get; set; }
+        // 0.0.3-beta: sum of mods' Loudness ("开火声音"); negative = quieter. Informational only.
+        public double Loudness { get; set; }
+        // 0.0.4-alpha: task-check stats (plain values, no skills). RecoilTotal = Vertical + Horizontal.
+        public double RecoilTotal { get; set; }
+        public int MagCapacity { get; set; }
+        public double Width { get; set; }
+        public double Height { get; set; }
+        public bool Folded { get; set; }
 
         // 0.0.2-preview: skill breakdown. Main stats use unfolded calculation (user decision);
         // folded values are exposed as reference only.

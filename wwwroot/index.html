@@ -24,6 +24,7 @@
     <symbol id="i-moa" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></symbol>
     <symbol id="i-weight" viewBox="0 0 24 24"><path d="M12 6v2M6 9h12l3 11H3z"/><circle cx="12" cy="4.5" r="1.6"/></symbol>
     <symbol id="i-velocity" viewBox="0 0 24 24"><path d="M3 12h10M9 7l5 5-5 5M17 8h4M17 12h4M17 16h4"/></symbol>
+    <symbol id="i-loudness" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/></symbol>
     <symbol id="i-rpm" viewBox="0 0 24 24"><path d="M3 12h4l2-6 4 12 2-6h6"/></symbol>
     <symbol id="i-caliber" viewBox="0 0 24 24"><path d="M6 21V9l4-6 4 6v12z"/><path d="M6 14h8"/></symbol>
     <symbol id="i-factory" viewBox="0 0 24 24"><path d="M14.5 6.5a4 4 0 0 0-5.2 5.2L4 17l3 3 5.3-5.3a4 4 0 0 0 5.2-5.2l-2.3 2.3-2-2z"/></symbol>
@@ -101,7 +102,7 @@
       <div id="emptyState" class="empty-state">
         <div class="empty-mark"><svg class="ic"><use href="#i-crosshair"></use></svg></div>
         <h2>从左侧选择一把武器或预设</h2>
-        <p>编辑与生成以裸枪为基准，左侧推荐排序按原厂预设数据；存档内预设与武器同池排名。弹匣、瞄具、战术、前握把、两脚架默认空项，消音器独立开关（必需消音枪口除外）。</p>
+        <p>编辑与生成以裸枪为基准，左侧推荐排序按原厂预设数据；存档内预设与武器同池排名。弹匣、瞄具、战术、前握把、两脚架默认空项；消音器独立开关：开启后必须安装，关闭时不要求但仍可能按属性自动选择（必需消音枪口除外）。</p>
       </div>
 
       <div id="weaponView" class="hidden">
@@ -125,16 +126,17 @@
           <span>工作台口径：含 Mod 数值修改（如 BetterAttachments）与 SkillsExtended 熟练度人机修正；熟练度后坐修正默认关闭，可在技能面板开启；原版武器技能只做实战预估，不计入主数值；不含专精与护甲。</span>
         </div>
         <div id="statusLine" class="status-line"></div>
+        <div id="gunsmithBox" class="gunsmith-box hidden"></div>
 
         <div class="section-title">
           <h3>生成约束</h3>
-          <span class="hint">消音器与可选件默认关闭；开启后必须安装并计入属性</span>
+          <span class="hint">消音器与可选件默认关闭；开启后必须安装并计入属性；消音器关闭时仍可被优化器选择</span>
         </div>
         <div class="constraint-grid">
           <label class="toggle-card strong">
             <input type="checkbox" id="optSuppressor" />
             <span class="toggle-ui"></span>
-            <span><b>消音器</b><small id="optSuppressorHint">开启后必须安装，关闭时不安装</small></span>
+            <span><b>消音器</b><small id="optSuppressorHint">开启后必须安装；关闭时不要求，仍可能按属性自动选择</small></span>
           </label>
           <label class="toggle-card">
             <input type="checkbox" id="optMagazine" />
@@ -180,6 +182,7 @@
         <button class="tab active" data-tab="plans"><svg class="ic"><use href="#i-save"></use></svg>方案 / 保存</button>
         <button class="tab" data-tab="parts"><svg class="ic"><use href="#i-swap"></use></svg>选择配件</button>
         <button class="tab" data-tab="builds"><svg class="ic"><use href="#i-lock"></use></svg>存档预设</button>
+        <button class="tab" data-tab="gunsmith"><svg class="ic"><use href="#i-crosshair"></use></svg>枪匠任务</button>
       </div>
 
       <div id="tab-plans" class="tab-body">
@@ -219,6 +222,52 @@
           </div>
           <div id="partList" class="part-list"></div>
         </div>
+      </div>
+
+      <div id="tab-gunsmith" class="tab-body hidden">
+        <div class="builds-toolbar">
+          <div>
+            <h3><svg class="ic"><use href="#i-crosshair"></use></svg>枪匠任务</h3>
+            <small id="gunsmithSummary"></small>
+          </div>
+          <button id="refreshGunsmithBtn" class="btn tiny ghost"><svg class="ic"><use href="#i-refresh"></use></svg>刷新</button>
+        </div>
+        <div class="search-wrap builds-search">
+          <svg class="ic"><use href="#i-search"></use></svg>
+          <input id="gunsmithSearch" class="field" type="search" placeholder="搜索任务 / 武器 / 要求…" autocomplete="off" />
+        </div>
+        <div class="legend">
+          <span>从存档任务数据读取；求解使用基础数值（不含技能）</span>
+        </div>
+        <div id="gunsmithList" class="build-list"></div>
+        <details class="custom-box" id="customBox">
+          <summary>自定义条件求解（用当前打开的武器）</summary>
+          <div class="custom-grid">
+            <label>人机 ≥ <input id="cgErgo" class="field small" type="number" step="0.1" /></label>
+            <label>总后坐 ≤ <input id="cgRecoil" class="field small" type="number" step="1" /></label>
+            <label>重量 ≤ <input id="cgWeight" class="field small" type="number" step="0.05" /></label>
+            <label>弹匣容量 ≥ <input id="cgMagMin" class="field small" type="number" step="1" /></label>
+            <label>弹匣容量 ≤ <input id="cgMagMax" class="field small" type="number" step="1" /></label>
+            <label>宽度 ≥ <input id="cgWidthMin" class="field small" type="number" step="1" /></label>
+            <label>宽度 ≤ <input id="cgWidthMax" class="field small" type="number" step="1" /></label>
+            <label>高度 ≥ <input id="cgHeightMin" class="field small" type="number" step="1" /></label>
+            <label>高度 ≤ <input id="cgHeightMax" class="field small" type="number" step="1" /></label>
+          </div>
+          <div class="custom-cats">
+            <label><input type="checkbox" id="cgCatSilencer" value="550aa4cd4bdc2dd8348b456c" /> 消音器</label>
+            <label><input type="checkbox" id="cgCatTactical" value="55818b164bdc2ddc698b456c" /> 战术组合设备</label>
+            <label><input type="checkbox" id="cgCatForegrip" value="55818af64bdc2d5b648b4570" /> 前握把</label>
+          </div>
+          <div class="custom-items">
+            <div class="search-wrap">
+              <svg class="ic"><use href="#i-search"></use></svg>
+              <input id="cgItemSearch" class="field" type="search" placeholder="搜索必装物品（当前武器可用配件）…" autocomplete="off" />
+            </div>
+            <div id="cgItemResults" class="cg-item-results"></div>
+            <div id="cgItemSelected" class="cg-chips"></div>
+          </div>
+          <button id="cgSolveBtn" class="btn primary"><svg class="ic"><use href="#i-play"></use></svg>按自定义条件生成方案</button>
+        </details>
       </div>
 
       <div id="tab-builds" class="tab-body hidden">

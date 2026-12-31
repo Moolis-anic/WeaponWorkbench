@@ -77,23 +77,24 @@ namespace WeaponWorkbench
             var start = Evaluate(baselineTree);
             if (start == null) return null;
 
-            // Phase 1: fill every required slot in a deterministic depth-first order.
-            // Starting from the bare receiver this must not depend on score, otherwise beam pruning can
-            // keep shallow partial builds and never install parts that temporarily add required children.
+            // Phase 1: goal-driven fill. First required slots, then (suppressor on) a silencer target,
+            // then enabled optional kinds. Starting from the bare receiver this must not depend on score,
+            // otherwise beam pruning keeps shallow partial builds and never installs multi-level parts.
             var beam = new List<State> { start };
-            for (int step = 0; step < 64; step++)
+            for (int step = 0; step < 96; step++)
             {
                 var next = new Dictionary<string, State>(StringComparer.Ordinal);
-                bool anyMissing = false;
+                bool anyGoal = false;
                 foreach (var state in beam)
                 {
-                    var slotRef = FirstUnfilledRequired(state.Tree);
-                    if (slotRef == null) { next[state.Key] = state; continue; }
-                    anyMissing = true;
-                    foreach (var cand in BuildCandidates(state, slotRef))
+                    var goal = NextGoal(state);
+                    if (goal == null) { next[state.Key] = state; continue; }
+                    anyGoal = true;
+                    var cands = BuildCandidates(state, goal.Slot, goal);
+                    foreach (var cand in cands)
                     {
                         if (cand.IsNull) continue;
-                        var trial = BuildLogic.SetAt(state.Tree, slotRef.Path, slotRef.Slot.Name, cand.Node);
+                        var trial = BuildLogic.SetAt(state.Tree, goal.Slot.Path, goal.Slot.Slot.Name, cand.Node);
                         if (trial == null) continue;
                         var eval = Evaluate(trial);
                         if (eval == null) continue;
@@ -101,13 +102,13 @@ namespace WeaponWorkbench
                         next[eval.Key] = eval;
                     }
                 }
-                if (!anyMissing || next.Count == 0) break;
+                if (!anyGoal || next.Count == 0) break;
                 beam = next.Values
                     .OrderByDescending(x => x.Score)
                     .ThenBy(x => x.Key, StringComparer.Ordinal)
                     .Take(_beamWidth)
                     .ToList();
-                if (beam.All(x => x.Missing == 0)) break;
+                if (beam.All(x => x.Complete)) break;
             }
 
             var completeStates = beam.Where(x => x.Complete).ToList();
@@ -125,7 +126,6 @@ namespace WeaponWorkbench
                     {
                         var kind = OptionalSlots.Classify(slotRef.Slot.Name);
                         if (kind != OptionalKind.None && !slotRef.Slot.Required && !_options.IsEnabled(kind)) continue;
-                        if (slotRef.Slot.Name.StartsWith("mod_silencer", StringComparison.OrdinalIgnoreCase) && !slotRef.Slot.Required && !_options.Suppressor) continue;
 
                         foreach (var cand in BuildCandidates(state, slotRef))
                         {
@@ -133,6 +133,8 @@ namespace WeaponWorkbench
                             if (trial == null) continue;
                             var eval = Evaluate(trial);
                             if (eval == null) continue;
+                            // Suppressor on: never let local search drop the installed silencer.
+                            if (_options.Suppressor && state.HasSilencer && !eval.HasSilencer) continue;
                             if (next.TryGetValue(eval.Key, out var old) && old.Score >= eval.Score) continue;
                             next[eval.Key] = eval;
                         }
@@ -190,6 +192,124 @@ namespace WeaponWorkbench
             return Find(root, new List<string>());
         }
 
+        private enum GoalType { Required, Silencer, Optional }
+
+        private sealed class Goal
+        {
+            public SlotRef Slot;
+            public GoalType Type;
+            public OptionalKind OptionalKind;
+        }
+
+        private Goal NextGoal(State state)
+        {
+            var required = FirstUnfilledRequired(state.Tree);
+            if (required != null) return new Goal { Slot = required, Type = GoalType.Required };
+            if (_options.Suppressor && !state.HasSilencer)
+            {
+                var silencer = FindSilencerGoal(state.Tree, new List<string>());
+                if (silencer != null) return new Goal { Slot = silencer, Type = GoalType.Silencer };
+            }
+            foreach (var kind in OptionalSlots.All)
+            {
+                if (!_options.IsEnabled(kind)) continue;
+                if (BuildLogic.HasOptional(_cat, state.Tree, kind)) continue;
+                var optional = FindOptionalGoal(state.Tree, kind, new List<string>());
+                if (optional != null) return new Goal { Slot = optional, Type = GoalType.Optional, OptionalKind = kind };
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// 0.0.3-beta: find the next slot along a silencer path. Prefer descending into an installed part
+        /// that can reach a silencer (e.g. barrel -> muzzle, muzzle brake -> adapter -> silencer); otherwise
+        /// replace/install the shallowest slot whose candidates can reach one.
+        /// </summary>
+        private SlotRef FindSilencerGoal(BuildNode node, List<string> path)
+        {
+            if (node == null || !_cat.Items.TryGetValue(node.Tpl ?? "", out var item)) return null;
+            foreach (var slot in item.Slots)
+            {
+                node.Mods.TryGetValue(slot.Name, out var child);
+                if (child == null) continue;
+                if (BuildLogic.HasSilencer(_cat, child)) continue;
+                if (!BuildLogic.CanReachSilencer(_cat, child.Tpl)) continue;
+                path.Add(slot.Name);
+                var deeper = FindSilencerGoal(child, path);
+                path.RemoveAt(path.Count - 1);
+                if (deeper != null) return deeper;
+            }
+            foreach (var slot in item.Slots)
+            {
+                node.Mods.TryGetValue(slot.Name, out var child);
+                if (child != null && BuildLogic.HasSilencer(_cat, child)) continue;
+                if (!BuildLogic.CanSlotReachSilencer(_cat, slot)) continue;
+                return new SlotRef { Path = new List<string>(path), Parent = node, Slot = slot, Current = child };
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// 0.0.3-beta: find the next slot to satisfy an enabled optional kind. If the current build has no
+        /// such slot (e.g. bipod only exists on certain handguards), replace the upstream part with a
+        /// candidate whose subtree provides one.
+        /// </summary>
+        private SlotRef FindOptionalGoal(BuildNode node, OptionalKind kind, List<string> path)
+        {
+            if (node == null || !_cat.Items.TryGetValue(node.Tpl ?? "", out var item)) return null;
+            if (BuildLogic.HasOptional(_cat, node, kind)) return null;
+            // Prefer a directly available empty slot of the requested kind (e.g. receiver mod_scope)
+            // before chasing mounts/adapters; mod_mount is a generic rail slot and is only a fallback.
+            var direct = FindDirectOptional(node, kind, path, false) ?? FindDirectOptional(node, kind, path, true);
+            if (direct != null) return direct;
+            // Otherwise install/replace a part whose subtree provides a direct slot of this kind
+            // (e.g. a handguard with mod_bipod, or a bipod mount on a rail).
+            return FindOptionalProvider(node, kind, path);
+        }
+
+        private SlotRef FindOptionalProvider(BuildNode node, OptionalKind kind, List<string> path)
+        {
+            if (node == null || !_cat.Items.TryGetValue(node.Tpl ?? "", out var item)) return null;
+            foreach (var slot in item.Slots)
+            {
+                node.Mods.TryGetValue(slot.Name, out var child);
+                if (child != null && BuildLogic.HasOptional(_cat, child, kind)) continue;
+                // Prefer descending into the installed part if it can still reach the optional kind;
+                // replacing an upstream part (e.g. the receiver) would reset required children.
+                if (child != null && BuildLogic.CanReachOptional(_cat, child.Tpl, kind))
+                {
+                    path.Add(slot.Name);
+                    var deeper = FindOptionalProvider(child, kind, path);
+                    path.RemoveAt(path.Count - 1);
+                    if (deeper != null) return deeper;
+                }
+                if (BuildLogic.CanSlotReachOptional(_cat, slot, kind))
+                    return new SlotRef { Path = new List<string>(path), Parent = node, Slot = slot, Current = child };
+            }
+            return null;
+        }
+
+        private SlotRef FindDirectOptional(BuildNode node, OptionalKind kind, List<string> path, bool allowMount)
+        {
+            if (node == null || !_cat.Items.TryGetValue(node.Tpl ?? "", out var item)) return null;
+            foreach (var slot in item.Slots)
+            {
+                var slotKind = OptionalSlots.Classify(slot.Name);
+                node.Mods.TryGetValue(slot.Name, out var child);
+                if (child == null && !slot.Required && slotKind == kind && BuildLogic.SlotCandidates(_cat, slot).Count > 0)
+                {
+                    bool isMount = slot.Name.StartsWith("mod_mount", StringComparison.OrdinalIgnoreCase);
+                    if (isMount == allowMount) return new SlotRef { Path = new List<string>(path), Parent = node, Slot = slot, Current = null };
+                }
+                if (child == null) continue;
+                path.Add(slot.Name);
+                var found = FindDirectOptional(child, kind, path, allowMount);
+                path.RemoveAt(path.Count - 1);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
         private sealed class Candidate
         {
             public BuildNode Node;
@@ -198,13 +318,18 @@ namespace WeaponWorkbench
             public bool Unlocks;
         }
 
-        private List<Candidate> BuildCandidates(State state, SlotRef slotRef)
+        private List<Candidate> BuildCandidates(State state, SlotRef slotRef, Goal goal = null)
         {
             var result = new List<Candidate>();
             var currentTpl = slotRef.Current?.Tpl;
             var kind = OptionalSlots.Classify(slotRef.Slot.Name);
             var isOptional = kind != OptionalKind.None && !slotRef.Slot.Required;
             var canBeEmpty = isOptional && _options.IsEnabled(kind);
+            var optionalGoalKind = goal != null && goal.Type == GoalType.Optional ? goal.OptionalKind : OptionalKind.None;
+            var optionalSlotIsGoal = optionalGoalKind != OptionalKind.None && kind == optionalGoalKind;
+            // When the goal slot is only an upstream path (e.g. a generic mod_mount leading to a bipod/tactical
+            // slot), its own optional kind may be disabled; do not block it then.
+            bool intermediateOptionalGoal = optionalGoalKind != OptionalKind.None && !optionalSlotIsGoal;
 
             if (canBeEmpty && slotRef.Current != null)
             {
@@ -217,17 +342,21 @@ namespace WeaponWorkbench
                 }
             }
 
+            bool needSilencer = _options.Suppressor && !state.HasSilencer;
+            bool silencerPathSlot = (goal != null && goal.Type == GoalType.Silencer) || (needSilencer && BuildLogic.CanSlotReachSilencer(_cat, slotRef.Slot));
             foreach (var tpl in slotRef.Slot.Allowed)
             {
                 if (string.Equals(tpl, currentTpl, StringComparison.OrdinalIgnoreCase)) continue;
                 if (slotRef.Slot.Excluded.Contains(tpl)) continue;
                 if (!_cat.Items.TryGetValue(tpl, out var item)) continue;
                 if (item.ClassKey.Length > 0) continue;
-                bool forcedSilencerSlot = BuildLogic.IsForcedSilencerSlot(_cat, slotRef.Slot);
-                if (item.IsSilencer && !_options.Suppressor && !forcedSilencerSlot) continue;
                 if (item.Suspicious) continue;
                 if (_banned.Contains(tpl)) continue;
-                if (isOptional && !_options.IsEnabled(kind)) continue;
+                if (isOptional && !_options.IsEnabled(kind) && !intermediateOptionalGoal) continue;
+                // Suppressor on and this slot is on a silencer path: keep only silencers or parts that can reach one.
+                if (silencerPathSlot && !item.IsSilencer && !BuildLogic.CanReachSilencer(_cat, tpl)) continue;
+                // Optional goal: when replacing/installing an upstream part, keep only candidates that reach the goal kind.
+                if (intermediateOptionalGoal && !BuildLogic.CanReachOptional(_cat, tpl, optionalGoalKind)) continue;
 
                 var trial = BuildLogic.SetAt(state.Tree, slotRef.Path, slotRef.Slot.Name, new BuildNode(tpl));
                 if (trial == null) continue;
@@ -240,13 +369,20 @@ namespace WeaponWorkbench
 
             if (result.Count == 0) return result;
 
+            // A bipod slot often accepts both an adapter and a real bipod; prefer the terminal bipod.
+            if (optionalSlotIsGoal && optionalGoalKind == OptionalKind.Bipod)
+            {
+                var terminal = result.Where(c => !c.IsNull && !BuildLogic.CanReachStrictOptional(_cat, c.Node.Tpl, OptionalKind.Bipod)).ToList();
+                if (terminal.Count > 0) result = terminal;
+            }
+
             var keep = new List<Candidate>();
             // Keep the best overall candidates, plus a few slot-opening candidates (adapters, handguards, mounts).
             foreach (var c in result.Where(x => !x.IsNull).OrderByDescending(x => x.Heuristic).Take(8)) keep.Add(c);
             foreach (var c in result.Where(x => !x.IsNull && x.Unlocks).OrderByDescending(x => x.Heuristic).Take(5)) if (!keep.Contains(c)) keep.Add(c);
             if (_options.Suppressor && slotRef.Slot.Name.StartsWith("mod_muzzle", StringComparison.OrdinalIgnoreCase))
             {
-                foreach (var c in result.Where(x => !x.IsNull && _cat.Items.TryGetValue(x.Node.Tpl, out var it) && it.IsSilencer).OrderByDescending(x => x.Heuristic).Take(3))
+                foreach (var c in result.Where(x => !x.IsNull && _cat.Items.TryGetValue(x.Node.Tpl, out var it) && (it.IsSilencer || BuildLogic.CanReachSilencer(_cat, x.Node.Tpl))).OrderByDescending(x => x.Heuristic).Take(4))
                     if (!keep.Contains(c)) keep.Add(c);
             }
             foreach (var c in result.Where(x => x.IsNull)) keep.Add(c);

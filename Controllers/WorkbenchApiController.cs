@@ -78,11 +78,11 @@ namespace WeaponWorkbench.Controllers
             }).ToList();
             return Ok(new
             {
-                version = "0.0.3-alpha",
+                version = "0.0.4-alpha",
                 maxNameLength = WorkbenchStore.MaxNameLength,
                 profiles,
                 classes,
-                stats = new { weapons = cat.Weapons.Count, items = cat.Items.Count, factoryPresets = cat.Factory.Count(x => cat.Items.ContainsKey(x.Key) && x.Value.Mods.Count > 0) },
+                stats = new { weapons = cat.Weapons.Count, items = cat.Items.Count, factoryPresets = cat.Factory.Count(x => cat.Items.ContainsKey(x.Key) && x.Value.Mods.Count > 0), gunsmithTasks = cat.GunsmithTasks.Count },
                 catalog = WorkbenchStore.CatalogVersion()
             });
         }
@@ -112,7 +112,7 @@ namespace WeaponWorkbench.Controllers
                     RecommendRank = cat.RecommendRank.TryGetValue(tpl, out var r) ? r : (int?)null,
                     Auto = policy.AutoGenerate,
                     HasFactory = cat.Factory.TryGetValue(tpl, out var f) && f.Mods.Count > 0,
-                    ForcedSilencer = BuildLogic.RequiresSilencer(cat, tpl)
+                    ForcedSilencer = BuildLogic.SilencerRequirementFor(cat, tpl) == SilencerRequirement.Forced
                 });
             }
 
@@ -200,10 +200,11 @@ namespace WeaponWorkbench.Controllers
                 {
                     tpl = it.Tpl, name = it.Name, shortName = it.ShortName, enShortName = it.EnShortName,
                     weight = it.Weight, ergo = it.Ergo, recoil = it.Recoil, accuracy = it.Accuracy,
-                    coi = it.Coi, velocity = it.Velocity, silencer = it.IsSilencer, classKey = it.ClassKey,
+                    coi = it.Coi, velocity = it.Velocity, loudness = it.Loudness, silencer = it.IsSilencer, classKey = it.ClassKey,
                     slots = it.Slots.Select(s => new { name = s.Name, required = s.Required, allowed = s.Allowed, excluded = s.Excluded.ToArray() }).ToList()
                 });
             }
+            var silencerReq = BuildLogic.SilencerRequirementFor(cat, tpl);
             return Ok(new
             {
                 weapon = new { tpl = weapon.Tpl, name = weapon.Name, shortName = weapon.ShortName, enShortName = weapon.EnShortName, classKey = weapon.ClassKey, classLabel = policy.Label, caliber = weapon.Caliber.Replace("Caliber", ""), rpm = weapon.Rpm, fireModes = weapon.FireModes, rpmApplies = ClassPolicies.RpmApplies(weapon.ClassKey, weapon.FireModes), defaultAmmo = weapon.DefaultAmmo, factoryFoldable = weapon.FactoryFoldable },
@@ -212,7 +213,9 @@ namespace WeaponWorkbench.Controllers
                 baseline,
                 baselineStats = BuildLogic.Stats(cat, baseline, skills, false),
                 factoryStats = BuildLogic.Stats(cat, factory, skills, false),
-                forcedSilencer = BuildLogic.RequiresSilencer(cat, tpl),
+                forcedSilencer = silencerReq == SilencerRequirement.Forced,
+                unsolvable = silencerReq == SilencerRequirement.Unsolvable,
+                silencerAvailable = BuildLogic.CanReachSilencer(cat, tpl),
                 skills = SkillSummary(skills, false),
                 items
             });
@@ -234,7 +237,7 @@ namespace WeaponWorkbench.Controllers
             var v = BuildLogic.Validate(cat, req.Tree, req.WeaponTpl, options, false);
             bool silencer = BuildLogic.HasSilencer(cat, req.Tree);
             var optional = new Dictionary<string, bool>();
-            foreach (var kind in OptionalSlots.All) optional[kind.ToString().ToLowerInvariant()] = BuildLogicHasOptional(cat, req.Tree, kind);
+            foreach (var kind in OptionalSlots.All) optional[kind.ToString().ToLowerInvariant()] = BuildLogic.HasOptional(cat, req.Tree, kind);
             string code = "";
             try { code = WeaponCodec.Encode(cat, req.Tree); } catch { }
             return Ok(new
@@ -252,22 +255,6 @@ namespace WeaponWorkbench.Controllers
             });
         }
 
-        private static bool BuildLogicHasOptional(WorkbenchCatalog cat, BuildNode tree, OptionalKind kind)
-        {
-            bool found = false;
-            void Visit(BuildNode node)
-            {
-                if (node == null || !cat.Items.TryGetValue(node.Tpl ?? "", out var item)) return;
-                foreach (var kv in node.Mods)
-                {
-                    if (OptionalSlots.Classify(kv.Key) == kind) found = true;
-                    Visit(kv.Value);
-                }
-            }
-            Visit(tree);
-            return found;
-        }
-
         [HttpPost("generate")]
         public async Task<IActionResult> Generate([FromBody] GenerateRequest req, CancellationToken ct)
         {
@@ -279,6 +266,19 @@ namespace WeaponWorkbench.Controllers
             return Ok(result.Payload);
         }
 
+        private static string OptionalKindLabel(OptionalKind kind)
+        {
+            return kind switch
+            {
+                OptionalKind.Magazine => "弹匣",
+                OptionalKind.Optic => "光学瞄具",
+                OptionalKind.Tactical => "战术设备",
+                OptionalKind.Foregrip => "前握把",
+                OptionalKind.Bipod => "两脚架",
+                _ => kind.ToString()
+            };
+        }
+
         private (bool Ok, string Error, object Payload) GenerateCore(GenerateRequest req)
         {
             var cat = WorkbenchStore.Catalog;
@@ -287,6 +287,20 @@ namespace WeaponWorkbench.Controllers
             if (!policy.AutoGenerate) return (false, "该类别不自动生成，仅支持手动编辑", null);
             var options = req.Options ?? new OptionsDto();
             if (options.MaxWeight.HasValue && options.MaxWeight.Value <= 0) options.MaxWeight = null;
+
+            // 0.0.3-beta prechecks: clear errors instead of a generic "no legal build".
+            var silencerReq = BuildLogic.SilencerRequirementFor(cat, req.WeaponTpl);
+            if (silencerReq == SilencerRequirement.Unsolvable)
+                return (false, "该武器结构无解：存在无法填满的必需槽位", null);
+            if (options.Suppressor && !BuildLogic.CanReachSilencer(cat, req.WeaponTpl))
+                return (false, "该武器没有兼容消音器", null);
+            foreach (var kind in OptionalSlots.All)
+            {
+                if (!options.IsEnabled(kind)) continue;
+                if (!BuildLogic.OptionalAvailable(cat, req.WeaponTpl, kind))
+                    return (false, "该武器不支持可选件：" + OptionalKindLabel(kind), null);
+            }
+
             var baseline = cat.Baseline.TryGetValue(req.WeaponTpl, out var b) ? b : new BuildNode(req.WeaponTpl);
             var baseStatsPlain = BuildLogic.Stats(cat, baseline);
             var ctx = SkillService.Context(_saveServer, req.ProfileId);
@@ -348,6 +362,120 @@ namespace WeaponWorkbench.Controllers
                 {
                     p.Key, p.Label, p.VariantName, p.Description, p.Tree, p.Stats, p.Parts, p.SuggestedName, p.Code, p.Score
                 }).ToList()
+            });
+        }
+
+
+        // ---------- 0.0.4-alpha: gunsmith tasks (WeaponAssembly) ----------
+
+        private static object GunsmithTaskDto(WorkbenchCatalog cat, GunsmithTask t)
+        {
+            var bare = cat.Baseline.TryGetValue(t.WeaponTpl, out var b) ? b : new BuildNode(t.WeaponTpl);
+            var stats = BuildLogic.Stats(cat, bare);
+            var checks = Gunsmith.Check(cat, bare, t.Constraints, stats);
+            var wi = cat.Items[t.WeaponTpl];
+            var policy = ClassPolicies.For(wi.ClassKey);
+            return new
+            {
+                id = t.Id, questId = t.QuestId, questName = t.QuestName, variantLabel = t.VariantLabel,
+                variantIndex = t.VariantIndex, variantCount = t.VariantCount,
+                weaponTpl = t.WeaponTpl, weaponName = t.WeaponName, weaponShortName = wi.ShortName,
+                classKey = wi.ClassKey, classLabel = policy.Label,
+                constraints = t.Constraints,
+                requiredItems = (t.Constraints.RequiredItems ?? new List<string>()).Select(x => new { tpl = x, name = cat.Items.TryGetValue(x, out var ri) ? ri.Name : x }).ToList(),
+                requiredCategories = (t.Constraints.RequiredCategories ?? new List<string>()).Select(x => new { tpl = x, label = Gunsmith.CategoryLabel(cat, x) }).ToList(),
+                baselineStats = stats, baselineChecks = checks,
+                baselinePass = checks.Count(x => x.Pass), checkCount = checks.Count,
+                durabilityMin = t.DurabilityMin, effectiveDistanceMin = t.EffectiveDistanceMin,
+                notes = t.Notes
+            };
+        }
+
+        [HttpGet("gunsmith/tasks")]
+        public IActionResult GunsmithTasks()
+        {
+            var denied = Guard(false); if (denied != null) return denied;
+            var missing = EnsureCatalog(); if (missing != null) return missing;
+            var cat = WorkbenchStore.Catalog;
+            var tasks = cat.GunsmithTasks.Select(t => GunsmithTaskDto(cat, t)).ToList();
+            return Ok(new { tasks, total = tasks.Count, quests = cat.GunsmithTasks.Select(t => t.QuestId).Distinct(StringComparer.OrdinalIgnoreCase).Count() });
+        }
+
+        private (GunsmithTask Task, string WeaponTpl, GunsmithConstraints Constraints, string Error) ResolveGunsmith(string taskId, string weaponTpl, GunsmithConstraints custom)
+        {
+            var cat = WorkbenchStore.Catalog;
+            if (!string.IsNullOrWhiteSpace(taskId))
+            {
+                var task = cat.GunsmithTasks.FirstOrDefault(t => string.Equals(t.Id, taskId, StringComparison.OrdinalIgnoreCase));
+                if (task == null) return (null, "", null, "枪匠任务不存在（任务数据可能已变更，请刷新）");
+                return (task, task.WeaponTpl, task.Constraints, null);
+            }
+            if (string.IsNullOrWhiteSpace(weaponTpl) || !cat.Items.ContainsKey(weaponTpl)) return (null, "", null, "武器不存在");
+            var c = (custom ?? new GunsmithConstraints()).Normalize();
+            if (!c.HasAny) return (null, "", null, "至少需要一项条件");
+            foreach (var tpl in c.RequiredItems)
+            {
+                if (!cat.Items.ContainsKey(tpl)) return (null, "", null, "指定配件不存在：" + tpl);
+                if (cat.Items[tpl].ClassKey.Length > 0) return (null, "", null, "必装物品不能是武器：" + cat.Items[tpl].Name);
+            }
+            return (null, weaponTpl, c, null);
+        }
+
+        [HttpPost("gunsmith/solve")]
+        public async Task<IActionResult> GunsmithSolve([FromBody] GunsmithSolveRequest req, CancellationToken ct)
+        {
+            var denied = Guard(false); if (denied != null) return denied;
+            var missing = EnsureCatalog(); if (missing != null) return missing;
+            var cat = WorkbenchStore.Catalog;
+            var resolved = ResolveGunsmith(req?.TaskId, req?.WeaponTpl, req?.Constraints);
+            if (resolved.Error != null) return BadRequest(new { error = resolved.Error });
+            var tpl = resolved.WeaponTpl;
+            var constraints = resolved.Constraints;
+            var result = await Task.Run(() => Gunsmith.Solve(cat, tpl, constraints), ct);
+            object taskDto = resolved.Task != null ? GunsmithTaskDto(cat, resolved.Task) : null;
+            if (!result.Found)
+                return Ok(new { feasible = false, error = result.Error, task = taskDto, solution = (object)null });
+            var suggested = WorkbenchService.SuggestName(tpl, "Gunsmith", req?.ProfileId ?? "", _saveServer);
+            return Ok(new
+            {
+                feasible = result.Feasible,
+                task = taskDto,
+                solution = new
+                {
+                    feasible = result.Feasible,
+                    folded = result.Folded,
+                    tree = result.Tree,
+                    stats = result.Stats,
+                    checks = result.Checks,
+                    parts = result.Parts,
+                    code = result.Code,
+                    suggestedName = suggested,
+                    margin = result.Margin,
+                    violations = result.Violations,
+                    conflicts = result.Conflicts
+                }
+            });
+        }
+
+        [HttpPost("gunsmith/check")]
+        public IActionResult GunsmithCheck([FromBody] GunsmithCheckRequest req)
+        {
+            var denied = Guard(false); if (denied != null) return denied;
+            var missing = EnsureCatalog(); if (missing != null) return missing;
+            var cat = WorkbenchStore.Catalog;
+            if (req == null || req.Tree == null) return BadRequest(new { error = "缺少预设树" });
+            var resolved = ResolveGunsmith(req.TaskId, req.WeaponTpl, req.Constraints);
+            if (resolved.Error != null) return BadRequest(new { error = resolved.Error });
+            if (!string.Equals(req.Tree.Tpl ?? "", resolved.WeaponTpl, StringComparison.OrdinalIgnoreCase))
+                return BadRequest(new { error = "预设树与任务武器不一致" });
+            var stats = BuildLogic.Stats(cat, req.Tree);
+            var checks = Gunsmith.Check(cat, req.Tree, resolved.Constraints, stats);
+            return Ok(new
+            {
+                feasible = Gunsmith.AllPass(checks),
+                checks,
+                stats,
+                violations = checks.Count(x => !x.Pass)
             });
         }
 

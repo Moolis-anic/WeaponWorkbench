@@ -87,16 +87,29 @@ namespace WeaponWorkbench
                     Rpm = GetDouble(r.Props, "bFirerate"),
                     Velocity = GetDouble(r.Props, "Velocity"),
                     InitialSpeed = GetDouble(r.Props, "InitialSpeed"),
+                    Loudness = GetDouble(r.Props, "Loudness"),
                     DefaultAmmo = GetString(r.Props, "defAmmo") ?? "",
                     FireModes = GetStringArray(r.Props, "weapFireType"),
-                    IsSilencer = GetBool(r.Props, "IsSilencer") || IsSilencerByParent(r.Id, allNames, allParents)
+                    IsSilencer = GetBool(r.Props, "IsSilencer") || IsSilencerByParent(r.Id, allNames, allParents),
+                    // 0.0.4-alpha: gunsmith task data (magazine capacity, footprint, folding).
+                    MagCapacity = GetInt(r.Props, "Cartridges", 0, "_max_count"),
+                    Width = GetDouble(r.Props, "Width"),
+                    Height = GetDouble(r.Props, "Height"),
+                    ExtraSizeLeft = GetDouble(r.Props, "ExtraSizeLeft"),
+                    ExtraSizeRight = GetDouble(r.Props, "ExtraSizeRight"),
+                    ExtraSizeUp = GetDouble(r.Props, "ExtraSizeUp"),
+                    ExtraSizeDown = GetDouble(r.Props, "ExtraSizeDown"),
+                    ExtraSizeForceAdd = GetBool(r.Props, "ExtraSizeForceAdd"),
+                    FoldedSlot = GetString(r.Props, "FoldedSlot") ?? "",
+                    Foldable = GetBool(r.Props, "Foldable"),
+                    SizeReduceRight = GetDouble(r.Props, "SizeReduceRight")
                 };
                 // Some outfit/cheat mods add joke attachments with negative weight or absurd modifiers.
                 // Keep them out of automatic generation; manual editing still sees them.
-                double power = Math.Max(0, item.Ergo) + Math.Max(0, -item.Recoil) + Math.Max(0, item.Accuracy) * 2.0;
-                item.Suspicious = item.Weight < 0 || item.Ergo > 50 || item.Ergo < -50 ||
-                                  item.Recoil > 50 || item.Recoil < -50 || item.Accuracy > 50 || item.Accuracy < -50 ||
-                                  (power >= 30 && item.Weight < 0.25) || (item.Weight < 0.03 && power > 10);
+                // 0.0.4-alpha: thresholds above every legitimate vanilla part (ergo -45..40, recoil -35..0,
+                // accuracy -5..10, weight >= 0.002); the old "power density" rule wrongly flagged light stocks.
+                item.Suspicious = item.Weight < 0.001 || Math.Abs(item.Ergo) > 60 ||
+                                  Math.Abs(item.Recoil) > 50 || Math.Abs(item.Accuracy) > 25;
                 if (r.Props.TryGetProperty("Slots", out var slots) && slots.ValueKind == JsonValueKind.Array)
                 {
                     foreach (var s in slots.EnumerateArray())
@@ -141,11 +154,28 @@ namespace WeaponWorkbench
                 catalog.Items[r.Id] = item;
             }
 
+            // 0.0.4-alpha: full parent chains (including category nodes that are not CatalogItems).
+            // Must run after allParents is fully populated; walking inside the first loop broke on
+            // forward references (dictionary order) and could leave only the direct parent.
+            foreach (var item in catalog.Items.Values)
+            {
+                if (!raw.TryGetValue(item.Tpl, out var rawItem) || string.IsNullOrEmpty(rawItem.ParentId)) continue;
+                var anc = rawItem.ParentId;
+                var guard = 0;
+                while (!string.IsNullOrEmpty(anc) && guard++ < 32 && item.Ancestors.Add(anc))
+                {
+                    if (!allParents.TryGetValue(anc, out var next)) break;
+                    anc = next;
+                }
+            }
             foreach (var item in catalog.Items.Values)
             {
                 if (!string.IsNullOrEmpty(item.ClassKey)) catalog.Weapons.Add(item.Tpl);
             }
             catalog.Weapons.Sort((a, b) => string.Compare(catalog.Items[a].Name, catalog.Items[b].Name, StringComparison.CurrentCulture));
+
+            // 0.0.3-beta: precompute whether each item's compatibility subtree can reach a silencer.
+            BuildLogic.BuildSilencerReachability(catalog);
 
             // Muzzle velocity base: default ammo InitialSpeed (m/s). Mods' Velocity are percent modifiers.
             foreach (var weaponTpl in catalog.Weapons)
@@ -157,6 +187,8 @@ namespace WeaponWorkbench
 
             BuildFactoryPresets(catalog, globals, jsonUtil, warn);
             BuildRecommendations(catalog);
+            try { Gunsmith.BuildTasks(catalog, templates, ch, en, jsonUtil, warn); }
+            catch (Exception ex) { warn("构建枪匠任务失败: " + ex.Message); }
             return catalog;
         }
 
@@ -392,6 +424,19 @@ namespace WeaponWorkbench
                 if (v.ValueKind == JsonValueKind.Number) return v.GetRawText();
             }
             return null;
+        }
+
+        private static int GetInt(JsonElement obj, string name, int index, string field)
+        {
+            if (obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(name, out var arr) && arr.ValueKind == JsonValueKind.Array)
+            {
+                int i = 0;
+                foreach (var el in arr.EnumerateArray())
+                {
+                    if (i++ == index && el.ValueKind == JsonValueKind.Object && el.TryGetProperty(field, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n)) return n;
+                }
+            }
+            return 0;
         }
 
         private static double GetDouble(JsonElement obj, string name)
