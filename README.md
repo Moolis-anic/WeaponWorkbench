@@ -1,111 +1,88 @@
 # Weapon Workbench
 
-SPT 5.0 枪械预设网页改枪台。版本 `0.0.3-alpha`，作者 MiTarkov。
+English | [简体中文](README.zh_CN.md)
 
-在浏览器里按武器分类生成合法枪械预设，命名后直接写入 SPT 存档的 `userbuilds.weaponBuilds`，不需要手动导入改枪码。WeaponBuildMaster 改枪码仍可导出，作为备用分享方式。
+An SPT 5.0 web-based weapon preset workbench. Version `0.0.4-alpha`, by MiTarkov.
 
-## 功能
+Generate valid weapon presets by weapon class in the browser, then save them directly to `userbuilds.weaponBuilds` in your SPT profile without manually importing a build code. WeaponBuildMaster build codes can still be exported as a backup sharing method.
 
-- 按 7 类武器生成方案：突击步枪/卡宾枪、冲锋枪、机枪、手枪、栓动狙击步枪、精确射手步枪、霰弹枪。
-- 分类权重固定为第一版：后坐、人机、MOA、重量；暂不提供网页修改权重的入口。
-- 可选件统一默认空项：弹匣、光学瞄具、激光/战术灯、前握把、两脚架；模板强制要求的槽位不会被清空。
-- 消音器独立开关，默认关闭；开启后必须安装并参与属性计算，关闭时枪口制退器/补偿器仍可正常参与搜索。
-- 所有武器以**裸枪**为编辑与生成基准：不加载原厂预设作为起点；页面保留“恢复裸枪”和“套用原厂”两个按钮。
-- 所有配件（含必装槽）都可“卸下”；缺少必需件时提示并禁止保存。
-- 推荐排序按**原厂预设数据**计算（无原厂预设的武器回退裸枪）；存档内用户预设以基础数值同池合并排名，左侧用不同颜色卡片区分，点击可直接加载。
-- 按类别推荐：五要素（人机、MOA、后坐、重量、膛口初速）+ 射速；射速只对全自动/连发武器计分，手枪、霰弹枪、栓动步枪不计射速。
-- 属性口径（0.0.3-alpha）：目录在首次请求时构建，晚于所有 Mod 的 `OnLoad`，因此会包含 BetterAttachments 等 Mod 对配件的数值修改；人机计入 SkillsExtended 熟练度修正；熟练度后坐修正默认关闭，可在技能面板开启；原版武器技能只做“实战预估”，不计入主数值。
-- MOA 无效规则：裸枪基准 MOA < 0.38 视为无效（根 COI 常为失真值），不显示红绿差值；优化器改用原厂 MOA 作参考；无有效 COI 时显示 `—`。
-- 折叠枪托：主数值按展开计算，折叠后的后坐以参考小字显示（枪托后坐不计、人机照计）。
-- 强制消音槽位：VSS、AS VAL、PP-91-01 Kedr-B 等枪口必需消音器的武器，关闭消音器开关时仍自动安装必需消音器，界面开关强制开启并禁用。
-- 存档内预设全部可编辑（含 SPT 内置 GunSmith 预设），来源仅作展示标签；写入前自动备份 `weaponBuilds`，按存档加锁，保存失败回滚，战局内禁止写入。
-- 存档预设列表支持搜索、加载、改名、覆盖、删除、复制改枪码。
+See [CHANGELOG.md](CHANGELOG.md) for version history.
 
-## 安装
+## Features
 
-把本目录构建后的内容放到：
+- Generate builds for 7 weapon classes: assault rifles/carbines, submachine guns, machine guns, pistols, bolt-action sniper rifles, designated marksman rifles, and shotguns.
+- Optional slots are empty by default: magazine, optic, laser/tactical light, foregrip, and bipod. Slots required by the template are never cleared.
+- The suppressor toggle is independent and off by default. When enabled, a suppressor is required. When disabled, no suppressor is required, but the optimizer may still choose one based on stats (ergonomics, recoil, and weight are included). When enabled, the optimizer recursively searches barrels, muzzles, and adapters for an installable suppressor path and filters out muzzle candidates that cannot accept a suppressor.
+- All weapons use the **bare receiver** as the editing and generation baseline: no factory preset is loaded as the starting point. The page keeps both the "Restore bare receiver" (恢复裸枪) and "Apply factory preset" (套用原厂) buttons.
+- All attachments, including required-slot attachments, can be removed. Missing required parts produce a warning and block saving.
+- Recommendation ranking is computed from **factory preset data** (weapons without a factory preset fall back to the bare receiver). Saved user presets are scored on base stats and merged into the same ranking pool; they appear as differently colored cards on the left and can be loaded with one click.
+- Class-weighted recommendations use five factors (ergonomics, MOA, recoil, weight, and muzzle velocity) plus RPM. Weights are fixed per class and cannot currently be edited on the page. RPM is scored only for full-auto/burst weapons; pistols, shotguns, and bolt-action sniper rifles are excluded.
+- Stat scope (`0.0.4-alpha`): the catalog is built on the first request, after every mod's `OnLoad`, so it includes attachment value changes made by mods such as BetterAttachments. Ergonomics includes SkillsExtended proficiency bonuses. Proficiency recoil correction is off by default and can be enabled in the skill panel. Vanilla weapon skills are shown only as a combat estimate and are not included in the main stats.
+- MOA validity rule: a bare-receiver baseline MOA below 0.38 is treated as invalid because the root COI is often an artifact; no red/green delta is shown. The optimizer uses the factory MOA as its reference, and `—` is displayed when there is no valid COI.
+- Folded stock: primary stats are calculated in the unfolded state. Folded recoil is shown as a small reference note (stock recoil is excluded while ergonomics is still counted).
+- Forced-suppressor slots use a tri-state structural check: VSS, AS VAL, and PP-91-01 Kedr-B are "suppressor required" (the toggle is forced on and disabled). Weapons whose required slots have no completable candidate are marked separately as "structurally unsolvable" and are not mislabeled as requiring a suppressor.
+- Loudness (开火声音) is the sum of attachment `Loudness` values (more negative means quieter). It is informational only and is not used for suppressor identity detection or generation scoring.
+- Once an optional slot (magazine, optic, tactical device, foregrip, or bipod) is enabled, a real attachment must be installed. A bipod adapter alone does not count as an installed bipod; the optimizer prefers a handguard with a bipod or an adapter-plus-bipod combination.
+- Every preset stored in the profile is editable, including built-in SPT GunSmith presets; the source is a display label only. `weaponBuilds` is backed up automatically before writing, writes are locked per profile, failed saves roll back, and writing is blocked while in a raid.
+- The saved preset list supports search, load, rename, overwrite, delete, and copying build codes.
+- Gunsmith tasks (WeaponAssembly) parse saved quest data and solve for builds that satisfy ergonomics, total recoil (vertical + horizontal), weight, magazine capacity, inventory footprint (width/height), required items, and required item categories. The Gunsmith Tasks (枪匠任务) tab on the right can generate a passing build or open it in the weapon editor. The constraint checklist in the center panel shows pass/fail/delta for each requirement and refreshes live as you add or remove attachments manually. Custom constraints and manually selected required items are supported. Task validation uses base stats (skills excluded).
 
-```
-SPT_Runtime/user/mods/WeaponWorkbench/
-  WeaponWorkbench.dll
-  config.json
-  wwwroot/index.html
-  wwwroot/app.js
-  wwwroot/style.css
-```
+## Building
 
-启动 SPT 服务端，访问：
-
-```
-https://127.0.0.1:6969/weapon-workbench
-```
-
-SPT 首页的 Mod 链接区也会出现入口卡片。服务端使用自签名证书，浏览器首次访问需要放行。
-
-不需要安装客户端插件。WeaponBuildMaster 仅用于“改枪码”备用导入。
-
-## 配置
-
-`config.json`：
-
-```json
-{
-  "allowedProfileIds": []
-}
-```
-
-- `allowedProfileIds`：允许网页访问的存档 ID 列表；留空表示本机所有存档。
-
-## 预设编辑权限
-
-- `userbuilds.weaponBuilds` 中的预设全部可编辑（SPT 内置 GunSmith 预设与用户预设均可改名/覆盖/删除）。
-- `state/build-protection.json` 仅记录本工具创建的预设 ID，用于显示“本工具创建”标签，不参与权限判断。
-- 原版基础预设（`globals.ItemPresets`）不在 `userbuilds` 中，不受影响。
-- 写入前自动备份；按存档加锁；失败回滚；战局内禁止写入；权限与校验在服务端接口完成。
-
-## 构建
-
-需要 .NET 10 SDK。工作区自带 SDK 时可使用：
+Requires the .NET 10 SDK. If you are using the SDK bundled with the workspace:
 
 ```bash
 ./tools/dotnet-sdk/dotnet.exe build WeaponWorkbench/WeaponWorkbench.csproj -c Release
 ```
 
-默认会把 DLL 和 `wwwroot` 部署到 `SPT_Runtime/user/mods/WeaponWorkbench/`。只构建不部署：
+By default, the DLL and `wwwroot` are deployed to `SPT_Runtime/user/mods/WeaponWorkbench/`. To build without deploying:
 
 ```bash
 ./tools/dotnet-sdk/dotnet.exe build WeaponWorkbench/WeaponWorkbench.csproj -c Release -p:DeployLive=false
 ```
 
-## 接口
+The project defaults `GameDir` to `F:\Games\EscapeFromTarkov`. For a different location, override it on the command line, for example:
+
+```bash
+./tools/dotnet-sdk/dotnet.exe build WeaponWorkbench/WeaponWorkbench.csproj -c Release -p:GameDir=D:\Games\EscapeFromTarkov -p:DeployLive=false
+```
+
+## API
+
+All endpoints are served under `https://127.0.0.1:6969/weapon-workbench/api`.
 
 - `GET  /weapon-workbench/api/bootstrap`
-- `GET  /weapon-workbench/api/weapons?profileId=`（返回 `weapons` 与 `presets`，同池合并排名）
+- `GET  /weapon-workbench/api/weapons?profileId=` (returns `weapons` and `presets` in one merged ranking pool)
 - `GET  /weapon-workbench/api/weapon/{tpl}?profileId=`
 - `GET  /weapon-workbench/api/catalog/version`
 - `POST /weapon-workbench/api/catalog/reload`
 - `GET  /weapon-workbench/api/self-test?profileId=`
 - `POST /weapon-workbench/api/evaluate`
 - `POST /weapon-workbench/api/generate`
+- `GET  /weapon-workbench/api/gunsmith/tasks`
+- `POST /weapon-workbench/api/gunsmith/solve`
+- `POST /weapon-workbench/api/gunsmith/check`
 - `GET  /weapon-workbench/api/builds?profileId=`
 - `POST /weapon-workbench/api/builds`
 - `PATCH /weapon-workbench/api/builds/{id}`
 - `DELETE /weapon-workbench/api/builds/{id}?profileId=`
 
-写接口要求请求头 `X-Workbench-Request: 1`，并只接受本机访问或已通过 SPT 网页认证的会话。
+Write endpoints require the `X-Workbench-Request: 1` request header and accept only local requests or sessions authenticated through the SPT web login.
 
-## 注意
+## Notes
 
-- 保存后需要回游戏重开改枪界面或重新登录，客户端才会刷新预设列表。
-- 属性口径（0.0.3-alpha）：
-  - 数据源：所有 Mod `OnLoad` 完成后的 `TemplateTable`（首次请求懒加载构建，可用 `/api/catalog/reload` 重建）。
-  - 重量 = Σ(枪 + 配件) 重量；人机 = min(100, 基础人机 × (1 + 熟练度人机%/级 × 等级) + Σ配件人机)。
-  - 后坐 = 基础后坐 × (1 + Σ配件后坐修正/100) × (1 − 熟练度后坐%/级 × 等级)（后坐熟练度默认不计，开启开关后生效）。
-  - 折叠参考：根 `upd.Foldable.Folded=true` 时忽略 `mod_stock` 后坐修正、保留人机；主数值仍按展开计算。
-  - MOA = COI × 34.3775 × (1 − Σ精度修正/100)；已装枪管时用枪管 COI 替代枪身 COI；无有效 COI 时 `moaValid=false` 显示 `—`；裸枪基准 MOA < 0.38 判为无效基准，不显示差值。
-  - 膛口初速 = 默认弹药 InitialSpeed × (1 + Σ初速修正/100)。
-  - 原版武器技能（每级 -10% 后坐 / +0.2% 人机）只在“实战预估”里显示，不进入主数值。
-- 熟练度配置来自 `user/mods/SkillsExtended/Resources/Configs/SkillsConfig.json` 的 `NatoWeapons` / `EasternWeapons`；缺失时自动停用修正。
-- 9 组 Gunsmith 与 PL-15 Balanced 校准数据在 `tests/gunsmith-calibration.json`；`/api/self-test` 返回实时偏差表（容差：人机 ±0.5、后坐 ±2）。
-- 自动生成会跳过属性明显异常的 Mod 配件（负重量、极端属性、异常高性价比）；手动配件列表仍可看到它们。
-- 当前版本不处理装备预设、弹匣预设、跳蚤购买、云端 AI 或分类权重可视化设置。
+- After saving, reopen the weapon modding screen in game or log in again so the client refreshes its preset list.
+- Stat definitions (`0.0.4-alpha`):
+  - Data source: the `TemplateTable` after all mods have finished `OnLoad` (built lazily on the first request; rebuild with `/weapon-workbench/api/catalog/reload`).
+  - Weight = Σ(weapon + attachments) weight; Ergonomics = min(100, base ergonomics × (1 + proficiency ergonomics % per level × level) + Σ attachment ergonomics).
+  - Recoil = base recoil × (1 + Σ attachment recoil modifiers / 100) × (1 − proficiency recoil % per level × level). Proficiency recoil is excluded by default and takes effect after enabling its toggle.
+  - Folded reference: when root `upd.Foldable.Folded=true`, ignore `mod_stock` recoil modifiers and keep ergonomics. Primary stats are still calculated in the unfolded state.
+  - MOA = COI × 34.3775 × (1 − Σ accuracy modifiers / 100). When a barrel is installed, the barrel COI replaces the receiver COI. When there is no valid COI, `moaValid=false` and the value is displayed as `—`. A bare-receiver baseline MOA below 0.38 is treated as an invalid baseline and no delta is shown.
+  - Muzzle velocity = default ammo InitialSpeed × (1 + Σ velocity modifiers / 100).
+  - Loudness = Σ attachment `Loudness` (more negative means quieter); display only.
+  - Vanilla weapon skills (-10% recoil and +0.2% ergonomics per level) are shown only in the combat estimate and are not included in the primary stats.
+- Proficiency configuration comes from `NatoWeapons` / `EasternWeapons` in `user/mods/SkillsExtended/Resources/Configs/SkillsConfig.json`. If the file is missing, proficiency corrections are disabled automatically.
+- Calibration data for 9 Gunsmith sets and PL-15 Balanced is stored in `tests/gunsmith-calibration.json`; `/weapon-workbench/api/self-test` returns the live deviation table (tolerances: ergonomics ±0.5, recoil ±2).
+- Auto-generation skips mod attachments with clearly abnormal stats (weight < 0.001, |ergonomics| > 60, |recoil| > 50, |accuracy| > 25). Legitimate lightweight stocks are no longer filtered out, and the manual attachment list always shows every attachment.
+- Gunsmith task solving uses base stats. Folded-footprint constraints try both the unfolded and folded states. When no feasible build exists, it returns the closest build with per-item deltas.
+- This version does not cover equipment presets, magazine presets, flea market purchases, cloud AI, or visual class-weight settings.
