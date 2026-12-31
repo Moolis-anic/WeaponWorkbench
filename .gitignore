@@ -3,3 +3,6 @@ obj/
 *.user
 state/
 backups/
+
+# Generated staging output mirrored over the SPT game folder (zipped as-is)
+/SPT_Runtime/

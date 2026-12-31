@@ -35,10 +35,26 @@ SPT 5.0 枪械预设网页改枪台。版本 `0.0.4-alpha`，作者 MiTarkov。
 ./tools/dotnet-sdk/dotnet.exe build WeaponWorkbench/WeaponWorkbench.csproj -c Release
 ```
 
-默认会把 DLL 和 `wwwroot` 部署到 `SPT_Runtime/user/mods/WeaponWorkbench/`。只构建不部署：
+默认会在仓库根生成一个干净、可直接打包的暂存目录：
+
+```text
+SPT_Runtime\user\mods\WeaponWorkbench\
+```
+
+暂存目录包含 `WeaponWorkbench.dll`、`config.json`、`README.md`、`README.zh_CN.md`、`CHANGELOG.md` 与 `wwwroot/`。生成的 `SPT_Runtime` 目录由 Git 忽略，可直接压缩。默认构建不会写入真实游戏运行目录。
+
+如需额外把暂存文件部署到真实 SPT 运行目录，显式开启 `DeployLive`：
 
 ```bash
-./tools/dotnet-sdk/dotnet.exe build WeaponWorkbench/WeaponWorkbench.csproj -c Release -p:DeployLive=false
+./tools/dotnet-sdk/dotnet.exe build WeaponWorkbench/WeaponWorkbench.csproj -c Release -p:DeployLive=true
+```
+
+实时部署只复制 DLL、`wwwroot` 与文档，不删除运行目录下的 `state/`、`backups/`。运行目录已有的 `config.json` 会保留，仅在文件缺失时复制默认配置。
+
+生成顶层目录为 `SPT_Runtime` 的发布压缩包：
+
+```powershell
+Compress-Archive -Path .\WeaponWorkbench\SPT_Runtime -DestinationPath .\WeaponWorkbench-0.0.4-alpha.zip -Force
 ```
 
 项目文件默认 `GameDir` 为 `F:\Games\EscapeFromTarkov`；安装在其他位置时可通过 `-p:GameDir=<路径>` 覆盖，例如：
@@ -46,6 +62,8 @@ SPT 5.0 枪械预设网页改枪台。版本 `0.0.4-alpha`，作者 MiTarkov。
 ```bash
 ./tools/dotnet-sdk/dotnet.exe build WeaponWorkbench/WeaponWorkbench.csproj -c Release -p:GameDir=D:\Games\EscapeFromTarkov -p:DeployLive=false
 ```
+
+暂存根也可通过 `-p:StageRoot=<路径>` 修改；其下的打包层级仍然从 `SPT_Runtime\user\mods\WeaponWorkbench` 开始。
 
 ## 接口
 

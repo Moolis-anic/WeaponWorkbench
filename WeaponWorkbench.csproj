@@ -15,6 +15,9 @@
     <GameDir>F:\Games\EscapeFromTarkov</GameDir>
     <SptDir>$(GameDir)\SPT_Runtime</SptDir>
     <ServerDir>$(SptDir)\user\mods\WeaponWorkbench</ServerDir>
+    <StageRoot Condition="'$(StageRoot)' == ''">$(MSBuildProjectDirectory)</StageRoot>
+    <StageDir>$(StageRoot)\SPT_Runtime\user\mods\WeaponWorkbench</StageDir>
+    <DeployLive Condition="'$(DeployLive)' == ''">false</DeployLive>
   </PropertyGroup>
 
   <ItemGroup>
@@ -48,15 +51,33 @@
     </Reference>
   </ItemGroup>
 
-  <!-- Deploy to the live SPT mod folder. Set -p:DeployLive=false to only build. -->
-  <Target Name="DeployToGame" AfterTargets="Build">
+  <!-- Always stage a clean, zip-ready package rooted at SPT_Runtime. -->
+  <Target Name="StagePackage" AfterTargets="Build">
     <ItemGroup>
-      <WebAssets Include="$(MSBuildProjectDirectory)\wwwroot\**\*" />
+      <StageWebAssets Include="$(MSBuildProjectDirectory)\wwwroot\**\*" />
     </ItemGroup>
-    <MakeDir Directories="$(ServerDir);$(ServerDir)\wwwroot" Condition="'$(DeployLive)' != 'false'" />
-    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(ServerDir)" SkipUnchangedFiles="true" Condition="'$(DeployLive)' != 'false'" />
-    <Copy SourceFiles="@(WebAssets)" DestinationFiles="@(WebAssets->'$(ServerDir)\wwwroot\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" Condition="'$(DeployLive)' != 'false'" />
-    <Copy SourceFiles="$(MSBuildProjectDirectory)\README.md" DestinationFolder="$(ServerDir)" SkipUnchangedFiles="true" Condition="'$(DeployLive)' != 'false' AND Exists('$(MSBuildProjectDirectory)\README.md')" />
+    <RemoveDir Directories="$(StageDir)" />
+    <MakeDir Directories="$(StageDir);$(StageDir)\wwwroot" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(StageDir)" />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\config.json" DestinationFolder="$(StageDir)" />
+    <Copy SourceFiles="@(StageWebAssets)" DestinationFiles="@(StageWebAssets->'$(StageDir)\wwwroot\%(RecursiveDir)%(Filename)%(Extension)')" />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\README.md" DestinationFolder="$(StageDir)" Condition="Exists('$(MSBuildProjectDirectory)\README.md')" />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\README.zh_CN.md" DestinationFolder="$(StageDir)" Condition="Exists('$(MSBuildProjectDirectory)\README.zh_CN.md')" />
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\CHANGELOG.md" DestinationFolder="$(StageDir)" Condition="Exists('$(MSBuildProjectDirectory)\CHANGELOG.md')" />
+  </Target>
+
+  <!-- Optional live deployment. Enable with -p:DeployLive=true; existing runtime state and config are preserved. -->
+  <Target Name="DeployToGame" AfterTargets="StagePackage" Condition="'$(DeployLive)' == 'true'">
+    <ItemGroup>
+      <StagedWebAssets Include="$(StageDir)\wwwroot\**\*" />
+    </ItemGroup>
+    <MakeDir Directories="$(ServerDir);$(ServerDir)\wwwroot" />
+    <Copy SourceFiles="$(StageDir)\WeaponWorkbench.dll" DestinationFolder="$(ServerDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(StagedWebAssets)" DestinationFiles="@(StagedWebAssets->'$(ServerDir)\wwwroot\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="$(StageDir)\README.md" DestinationFolder="$(ServerDir)" SkipUnchangedFiles="true" Condition="Exists('$(StageDir)\README.md')" />
+    <Copy SourceFiles="$(StageDir)\README.zh_CN.md" DestinationFolder="$(ServerDir)" SkipUnchangedFiles="true" Condition="Exists('$(StageDir)\README.zh_CN.md')" />
+    <Copy SourceFiles="$(StageDir)\CHANGELOG.md" DestinationFolder="$(ServerDir)" SkipUnchangedFiles="true" Condition="Exists('$(StageDir)\CHANGELOG.md')" />
+    <Copy SourceFiles="$(StageDir)\config.json" DestinationFolder="$(ServerDir)" Condition="!Exists('$(ServerDir)\config.json')" />
   </Target>
 
 </Project>

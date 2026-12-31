@@ -2,6 +2,14 @@
 
 本项目所有重要变更记录于此。格式基于 Keep a Changelog，版本号遵循语义化版本规范。
 
+## [Unreleased]
+
+### Changed
+
+- 构建默认在仓库根生成可打包的 `SPT_Runtime\user\mods\WeaponWorkbench` 暂存目录，包含 DLL、`config.json`、双语 README、CHANGELOG 与 `wwwroot`；该目录由 Git 忽略，可直接压缩。
+- 真实运行目录部署改为显式 `-p:DeployLive=true`，默认构建不再写入游戏目录；实时部署保留已有 `config.json`、`state/` 与 `backups/`。
+- 中英文 README 的构建说明同步更新暂存输出、可选实时部署与打包命令。
+
 ## [0.0.4-alpha] - 2026-12-31
 
 ### Added

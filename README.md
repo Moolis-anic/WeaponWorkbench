@@ -35,10 +35,26 @@ Requires the .NET 10 SDK. If you are using the SDK bundled with the workspace:
 ./tools/dotnet-sdk/dotnet.exe build WeaponWorkbench/WeaponWorkbench.csproj -c Release
 ```
 
-By default, the DLL and `wwwroot` are deployed to `SPT_Runtime/user/mods/WeaponWorkbench/`. To build without deploying:
+By default, the build generates a clean, zip-ready staging directory inside the repository root:
+
+```text
+SPT_Runtime\user\mods\WeaponWorkbench\
+```
+
+The staged folder contains `WeaponWorkbench.dll`, `config.json`, `README.md`, `README.zh_CN.md`, `CHANGELOG.md`, and `wwwroot/`. The generated `SPT_Runtime` directory is ignored by Git and can be archived as-is. The default build does not write to the live game directory.
+
+To additionally deploy the staged files to the live SPT runtime, enable `DeployLive` explicitly:
 
 ```bash
-./tools/dotnet-sdk/dotnet.exe build WeaponWorkbench/WeaponWorkbench.csproj -c Release -p:DeployLive=false
+./tools/dotnet-sdk/dotnet.exe build WeaponWorkbench/WeaponWorkbench.csproj -c Release -p:DeployLive=true
+```
+
+Live deployment copies the DLL, `wwwroot`, and documentation without deleting the runtime's `state/` or `backups/` directories. An existing runtime `config.json` is preserved; the default config is copied only when the file is missing.
+
+To create a distributable archive whose top-level directory is `SPT_Runtime`:
+
+```powershell
+Compress-Archive -Path .\WeaponWorkbench\SPT_Runtime -DestinationPath .\WeaponWorkbench-0.0.4-alpha.zip -Force
 ```
 
 The project defaults `GameDir` to `F:\Games\EscapeFromTarkov`. For a different location, override it on the command line, for example:
@@ -46,6 +62,8 @@ The project defaults `GameDir` to `F:\Games\EscapeFromTarkov`. For a different l
 ```bash
 ./tools/dotnet-sdk/dotnet.exe build WeaponWorkbench/WeaponWorkbench.csproj -c Release -p:GameDir=D:\Games\EscapeFromTarkov -p:DeployLive=false
 ```
+
+The staging root can also be changed with `-p:StageRoot=<path>`; the package layout below that root still starts with `SPT_Runtime\user\mods\WeaponWorkbench`.
 
 ## API
 
